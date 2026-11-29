@@ -172,6 +172,7 @@ class _FakeClient:
         self.client_id = client_id
         self.published: list[tuple[str, str, int, bool]] = []
         self.subscribed: list = []
+        self.unsubscribed: list = []
         self.will = None
         self.credentials = None
         self.connected_to = None
@@ -197,6 +198,9 @@ class _FakeClient:
 
     def subscribe(self, topics):
         self.subscribed.append(topics)
+
+    def unsubscribe(self, topics):
+        self.unsubscribed.append(topics)
 
     def publish(self, topic, payload, qos=0, retain=False):
         self.published.append((topic, payload, qos, retain))
@@ -514,3 +518,168 @@ def test_mapped_topic_without_number_is_warned_once(inbox, caplog):
         instance._on_message(None, None, SimpleNamespace(topic=_TESLA_SOC, payload=payload))
     assert caplog.text.count("sends no plain number") == 2
     assert [raw for _id, raw, _peer in inbox] == ['{"val":56}', '{"val":57}', "58", '{"val":59}']
+
+
+# --- saved settings apply without a daemon restart ----------------------------------------
+
+_WEATHER = "Weather/cur/sr"
+
+
+def test_new_mapped_topic_is_subscribed_on_the_running_session(carrier, inbox):
+    from dataclasses import replace
+
+    instance, client = carrier.carrier, carrier.client
+    instance._on_connect(client, None, None, _OK, None)
+    added, removed = instance.apply_topics(replace(_SETTINGS, topic_map={_WEATHER: "sens_solar_radiation"}))
+    assert (added, removed) == ([_WEATHER], [])
+    assert client.subscribed[-1] == [(_WEATHER, 0)]
+    assert client.unsubscribed == []
+    instance._on_message(None, None, SimpleNamespace(topic=_WEATHER, payload=b"35"))
+    assert inbox == [("sens_solar_radiation", "35", "mqtt:192.168.1.20:1883")]
+
+
+def test_removed_mapped_topic_is_unsubscribed_and_no_longer_recorded(inbox, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(ehal_mqtt, "_link_status_path", lambda: str(tmp_path / "mqtt.json"))
+    client = _FakeClient("x")
+    instance = ehal_mqtt.EhalMqttCarrier(
+        replace(_SETTINGS, topic_map={_WEATHER: "sens_solar_radiation"}),
+        client_factory=lambda _cid: client,
+        status_builder=dict,
+        interval_s=3600,
+    )
+    instance.start()
+    try:
+        instance._on_connect(client, None, None, _OK, None)
+        assert instance.apply_topics(_SETTINGS) == ([], [_WEATHER])
+        assert client.unsubscribed == [[_WEATHER]]
+        instance._on_message(None, None, SimpleNamespace(topic=_WEATHER, payload=b"35"))
+    finally:
+        instance.stop()
+    assert inbox == []  # not a telemetry topic any more → ignored
+
+
+def test_topics_saved_while_disconnected_are_subscribed_on_connect(carrier):
+    from dataclasses import replace
+
+    instance, client = carrier.carrier, carrier.client
+    instance.apply_topics(replace(_SETTINGS, topic_map={_WEATHER: "sens_solar_radiation"}))
+    assert client.subscribed == []
+    instance._on_connect(client, None, None, _OK, None)
+    assert (_WEATHER, 0) in client.subscribed[0]
+
+
+def test_apply_topics_refuses_broker_changes(carrier):
+    from dataclasses import replace
+
+    with pytest.raises(ValueError, match="reconnect"):
+        carrier.carrier.apply_topics(replace(_SETTINGS, host="192.168.1.21"))
+
+
+@pytest.fixture
+def fake_carriers(tmp_path, monkeypatch):
+    """``start_ehal_mqtt`` builds carriers on fake clients; the module carrier is reset."""
+    monkeypatch.setattr(ehal_mqtt, "_link_status_path", lambda: str(tmp_path / "mqtt.json"))
+    clients: list[_FakeClient] = []
+
+    def _factory(client_id):
+        clients.append(_FakeClient(client_id))
+        return clients[-1]
+
+    real = ehal_mqtt.EhalMqttCarrier
+    monkeypatch.setattr(
+        ehal_mqtt,
+        "EhalMqttCarrier",
+        lambda settings: real(settings, client_factory=_factory, status_builder=dict, interval_s=3600),
+    )
+    ehal_mqtt.stop_ehal_mqtt()
+    yield clients
+    ehal_mqtt.stop_ehal_mqtt()
+
+
+def test_refresh_resubscribes_topics_and_reconnects_for_broker_changes(fake_carriers):
+    from dataclasses import replace
+
+    first = ehal_mqtt.start_ehal_mqtt(_SETTINGS)
+    assert ehal_mqtt.refresh_ehal_mqtt(_SETTINGS) == ehal_mqtt.REFRESH_UNCHANGED
+
+    mapped = replace(_SETTINGS, topic_map={_WEATHER: "sens_solar_radiation"})
+    assert ehal_mqtt.refresh_ehal_mqtt(mapped) == ehal_mqtt.REFRESH_TOPICS
+    assert ehal_mqtt._carrier is first and first.settings == mapped
+    assert len(fake_carriers) == 1
+
+    moved = replace(mapped, host="192.168.1.21")
+    assert ehal_mqtt.refresh_ehal_mqtt(moved) == ehal_mqtt.REFRESH_RESTARTED
+    assert ehal_mqtt._carrier is not first
+    assert fake_carriers[0].loop_running is False
+    assert fake_carriers[1].connected_to == ("192.168.1.21", 1883)
+
+    assert ehal_mqtt.refresh_ehal_mqtt(replace(moved, enabled=False)) == ehal_mqtt.REFRESH_STOPPED
+    assert ehal_mqtt._carrier is None
+    assert ehal_mqtt.refresh_ehal_mqtt(moved) == ehal_mqtt.REFRESH_STARTED
+    assert len(fake_carriers) == 3
+
+
+def test_refresh_without_carrier_and_disabled_does_nothing(fake_carriers):
+    assert ehal_mqtt.refresh_ehal_mqtt(DISABLED) == ehal_mqtt.REFRESH_UNCHANGED
+    assert fake_carriers == []
+
+
+def test_config_watch_applies_only_after_a_file_changed(caplog):
+    stamps = [(1.0, 1.0)]
+    applied: list[MqttSettings] = []
+    loads = [_SETTINGS]
+
+    def _load():
+        value = loads[0]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    watch = ehal_mqtt.MqttConfigWatch(
+        load=_load,
+        mtimes=lambda: stamps[0],
+        apply=lambda s: applied.append(s) or ehal_mqtt.REFRESH_TOPICS,
+    )
+    assert watch.check_once() is None
+    stamps[0] = (2.0, 1.0)
+    assert watch.check_once() == ehal_mqtt.REFRESH_TOPICS
+    assert applied == [_SETTINGS]
+    assert watch.check_once() is None
+
+    loads[0] = ValueError("ehal.mqtt.port muss eine Zahl sein")
+    stamps[0] = (3.0, 1.0)
+    assert watch.check_once() is None
+    assert "MQTT settings changed but not applied: ehal.mqtt.port" in caplog.text
+    assert applied == [_SETTINGS]
+
+
+@pytest.mark.parametrize(
+    ("dotenv", "environ", "expected"),
+    [
+        ("EHAL_MQTT_PASSWORD=from-file\n", "from-env", "from-file"),
+        ("OTHER=1\n", "from-env", "from-env"),
+        ("EHAL_MQTT_PASSWORD=\n", "from-env", ""),
+    ],
+)
+def test_saved_settings_read_the_files_now(tmp_path, monkeypatch, dotenv, environ, expected):
+    import config
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps({"ehal": {"mqtt": {**mqtt_block_from_settings(_SETTINGS), "topic_map": [
+            {"topic": _WEATHER, "ehal_id": "sens_solar_radiation"}
+        ]}}}),
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text(dotenv, encoding="utf-8")
+    monkeypatch.setattr(config.CONFIG, "config_path", str(cfg))
+    monkeypatch.setattr(
+        "runtime_store.persist_paths.resolve_dotenv_path", lambda: str(env_file)
+    )
+    monkeypatch.setenv("EHAL_MQTT_PASSWORD", environ)
+    settings = ehal_mqtt.saved_mqtt_settings()
+    assert settings.topic_map == {_WEATHER: "sens_solar_radiation"}
+    assert settings.password == expected
