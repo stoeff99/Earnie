@@ -206,6 +206,8 @@ class CorrectionResult:
     applied: bool
     reason: str
     warn: bool = False  # an input is missing: logged as WARNING
+    # The measurement decided today (fog or clear): the ICON fog check leaves today alone.
+    measured: bool = False
     factor: float = 1.0
     clearness: float | None = None
     kwh_before: float = 0.0
@@ -243,7 +245,9 @@ def correct_forecast(
     k_avg = clearness_average(now_utc, k_now)
     detail = f"{radiation.wm2:.0f}/{clear:.0f} W/m², k={k_now:.2f}, Mittel {k_avg:.2f}"
     if k_avg >= settings.fog_clearness_max:
-        return unchanged, CorrectionResult(False, f"kein Nebel ({detail})", clearness=k_avg)
+        return unchanged, CorrectionResult(
+            False, f"kein Nebel ({detail})", clearness=k_avg, measured=True
+        )
 
     forecast_now = sum(float(series[0]) for series in by_system.values() if series)
     if forecast_now < MIN_FORECAST_KW:
@@ -275,7 +279,8 @@ def correct_forecast(
         corrected[sid] = values
     return corrected, CorrectionResult(
         True,
-        f"Nebel ({detail}), PV {measured_pv_kw:.2f} / Prognose {forecast_now:.2f} kW",
+        measured=True,
+        reason=f"Nebel ({detail}), PV {measured_pv_kw:.2f} / Prognose {forecast_now:.2f} kW",
         factor=factor,
         clearness=k_avg,
         kwh_before=before,
@@ -298,8 +303,11 @@ def _slot_hours(target_hours: list[datetime]) -> list[float]:
 
 def apply_live_correction(
     by_system: dict[str, list[float]], target_hours: list[datetime]
-) -> dict[str, list[float]]:
-    """Live entry point: reads profile, radiation and PV; logs one line per cycle."""
+) -> tuple[dict[str, list[float]], bool]:
+    """Live entry point: reads profile, radiation and PV; logs one line per cycle.
+
+    Returns the forecast and whether a measurement decided today (fog or clear).
+    """
     import config
     from runtime_store.planning_clock import planning_now
     from runtime_store.shadow.mode import is_shadow_mode
@@ -308,10 +316,10 @@ def apply_live_correction(
     profile = config.get_resolved_runtime_settings().get("_house_profile")
     settings = CorrectionSettings.from_profile(profile)
     if settings is None or not by_system or not target_hours:
-        return by_system
+        return by_system, False
     if is_shadow_mode():
         logger.info("PV-Nebelkorrektur: im Shadow-Modus aus (liest Live-Werte).")
-        return by_system
+        return by_system, False
     now = planning_now(ZoneInfo(config.get_planning_timezone()))
     radiation = read_radiation(now.astimezone(timezone.utc))
     measured = read_measured_pv_kw()
@@ -339,4 +347,4 @@ def apply_live_correction(
         logger.warning("PV-Nebelkorrektur: %s — Prognose unverändert.", result.reason)
     else:
         logger.info("PV-Nebelkorrektur: %s — Prognose unverändert.", result.reason)
-    return corrected
+    return corrected, result.measured

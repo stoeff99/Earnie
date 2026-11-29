@@ -32,9 +32,17 @@ def assemble_live_planning_rows(
     forecast_pv_by_system = pv_forecast.get_hourly_pv_forecast_by_system_for_hours(
         target_hours
     )
+    from data.pv_icon_fog_check import apply_fog_check
     from data.pv_intraday_correction import apply_live_correction
 
-    forecast_pv_by_system = apply_live_correction(forecast_pv_by_system, target_hours)
+    # Measurement first (today only); the ICON fog check then covers the days it cannot see,
+    # and today as well while there is no measurement yet (night, low sun, sensor missing).
+    forecast_pv_by_system, today_measured = apply_live_correction(
+        forecast_pv_by_system, target_hours
+    )
+    forecast_pv_by_system = apply_fog_check(
+        forecast_pv_by_system, target_hours, today_measured=today_measured
+    )
     forecast_pv = pv_forecast.sum_pv_forecast_by_system(
         forecast_pv_by_system, len(target_hours)
     )

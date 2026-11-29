@@ -97,3 +97,83 @@ def render_pv_correction_section(existing: dict, *, session_scope: str) -> dict:
             )
         )
     return {PROFILE_KEY: {"enabled": True, **values}}
+
+
+_LAYER_LABELS = {
+    "low_mid": "tiefe oder mittlere Wolken (ohne dünne hohe Wolken)",
+    "total": "Gesamtbewölkung",
+}
+
+
+def render_fog_check_section(existing: dict, *, session_scope: str) -> dict:
+    """The profile's ``pv_icon_fog_check`` block from the form ({}: none)."""
+    from data.pv_icon_fog_check import PROFILE_KEY as FOG_KEY
+    from data.pv_icon_fog_check import PROPOSAL as FOG_PROPOSAL
+    from ui.form_layout import labeled_selectbox
+
+    stored = existing.get(FOG_KEY) if isinstance(existing, dict) else None
+    stored = stored if isinstance(stored, dict) else {}
+    enabled = bool(
+        labeled_checkbox(
+            "ICON-Nebelprüfung (Prognose)",
+            value=bool(stored.get("enabled", False)),
+            key=_key(session_scope, "fog_check_enabled"),
+            help=(
+                "Ein: In Stunden, in denen das Wettermodell von MeteoSwiss (ICON) Hochnebel "
+                "erwartet, begrenzt Earnie die PV-Prognose (Solcast / forecast.solar) auf den "
+                "Nebelwert von ICON. Wirkt auf die nächsten Tage; heute nur, solange die "
+                "PV-Nebelkorrektur noch nicht misst. Nur Live-Planung."
+            ),
+        )
+    )
+    if not enabled:
+        if not stored:
+            return {}
+        return {FOG_KEY: {**stored, "enabled": False}}
+    with st.expander("ICON-Nebelprüfung", expanded=True):
+        layers = labeled_selectbox(
+            "Nebel erkennen an",
+            options=list(_LAYER_LABELS),
+            format_func=lambda value: _LAYER_LABELS[value],
+            index=list(_LAYER_LABELS).index(
+                str(stored.get("cloud_layers", FOG_PROPOSAL["cloud_layers"]))
+            ),
+            key=_key(session_scope, "fog_check_layers"),
+        )
+        threshold = labeled_number_input(
+            "Nebel ab Bewölkung (%)",
+            min_value=0.0,
+            max_value=100.0,
+            step=5.0,
+            format="%g",
+            value=float(stored.get("fog_cloud_pct", FOG_PROPOSAL["fog_cloud_pct"])),
+            key=_key(session_scope, "fog_check_pct"),
+        )
+        factor = labeled_number_input(
+            "Nebelfaktor",
+            min_value=0.0,
+            max_value=1.0,
+            step=0.05,
+            format="%.2f",
+            value=float(stored.get("fog_factor", FOG_PROPOSAL["fog_factor"])),
+            key=_key(session_scope, "fog_check_factor"),
+            help="PV in Nebelstunden höchstens: ICON-Einstrahlung / 1000 × kWp × Nebelfaktor.",
+        )
+        hold = labeled_checkbox(
+            "Morgennebel gilt bis Tagesende",
+            value=bool(stored.get("hold_rest_of_day", FOG_PROPOSAL["hold_rest_of_day"])),
+            key=_key(session_scope, "fog_check_hold"),
+            help=(
+                "ICON löst Hochnebel oft zu früh auf. Ein: Erwartet ICON vor 12 Uhr Nebel, "
+                "zählt der Rest des Tages ebenfalls als Nebel."
+            ),
+        )
+    return {
+        FOG_KEY: {
+            "enabled": True,
+            "fog_factor": float(factor),
+            "fog_cloud_pct": float(threshold),
+            "cloud_layers": str(layers),
+            "hold_rest_of_day": bool(hold),
+        }
+    }

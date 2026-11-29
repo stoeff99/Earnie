@@ -144,3 +144,13 @@ def test_clearness_is_averaged_over_30_minutes(tmp_path, monkeypatch):
     assert corr.averaged_clearness(t0 + timedelta(minutes=15), 0.2) == pytest.approx(0.4)
     # 40 min later the first sample has left the window
     assert corr.averaged_clearness(t0 + timedelta(minutes=40), 0.1) == pytest.approx(0.15)
+
+
+def test_a_measurement_decides_today_for_the_icon_fog_check():
+    now = datetime(2026, 11, 29, 11, 50, tzinfo=_TZ)
+    slots = [datetime(2026, 11, 29, 11, 45, tzinfo=_TZ)]
+    assert _run({"x": [4.8]}, slots, now=now)[1].measured  # fog measured
+    assert _run({"x": [4.8]}, slots, now=now, radiation=corr.Radiation(300.0, 30.0))[1].measured
+    assert not _run({"x": [4.8]}, slots, now=now, radiation=None)[1].measured
+    early = datetime(2026, 11, 29, 8, 0, tzinfo=_TZ)
+    assert not _run({"x": [0.5]}, [early], now=early)[1].measured  # sun too low
