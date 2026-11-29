@@ -17,6 +17,7 @@ PLANT_HOUSE_LIVE_READ_FIELDS: tuple[str, ...] = (
     "sens_grid_power_active",
     "sens_power_consumers",
     "sens_temperature_outside",
+    "sens_solar_radiation",
     "sens_absent_mode",
     "get_grid_export_power_limit",
     "sens_pv_energy",

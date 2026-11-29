@@ -124,6 +124,7 @@ _FIELD_LABELS_DE: dict[str, str] = {
     "get_filter_native_start_hour": "Native Filter-Startstunde",
     "get_filter_native_duration_hours": "Native Filter-Dauer (h)",
     "sens_temperature_outside": "Außentemperatur (°C)",
+    "sens_solar_radiation": "Globalstrahlung Wetterstation (W/m²)",
     "sens_absent_mode": "Abwesend / Urlaub (0/1)",
     "sens_temperature_water": "Pool Ist-Temperatur (°C)",
     "get_temperature_water_setpoint": "Pool Soll-Temperatur (°C)",

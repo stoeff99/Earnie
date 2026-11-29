@@ -32,6 +32,9 @@ def assemble_live_planning_rows(
     forecast_pv_by_system = pv_forecast.get_hourly_pv_forecast_by_system_for_hours(
         target_hours
     )
+    from data.pv_intraday_correction import apply_live_correction
+
+    forecast_pv_by_system = apply_live_correction(forecast_pv_by_system, target_hours)
     forecast_pv = pv_forecast.sum_pv_forecast_by_system(
         forecast_pv_by_system, len(target_hours)
     )
