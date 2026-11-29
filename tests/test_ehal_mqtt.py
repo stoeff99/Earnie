@@ -683,3 +683,57 @@ def test_saved_settings_read_the_files_now(tmp_path, monkeypatch, dotenv, enviro
     settings = ehal_mqtt.saved_mqtt_settings()
     assert settings.topic_map == {_WEATHER: "sens_solar_radiation"}
     assert settings.password == expected
+
+
+def test_watched_mtimes_cover_config_and_dotenv(tmp_path, monkeypatch):
+    import config
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(config.CONFIG, "config_path", str(cfg))
+    monkeypatch.setattr(
+        "runtime_store.persist_paths.resolve_dotenv_path", lambda: str(tmp_path / "missing.env")
+    )
+    stamps = ehal_mqtt._watched_mtimes()
+    assert stamps[0] == cfg.stat().st_mtime
+    assert stamps[1] is None
+
+
+def test_config_watch_thread_applies_and_starts_once(monkeypatch):
+    import threading
+
+    applied = threading.Event()
+    stamps = iter([(1.0,), (2.0,)])
+    monkeypatch.setattr(ehal_mqtt, "_watched_mtimes", lambda: next(stamps, (2.0,)))
+    monkeypatch.setattr(ehal_mqtt, "saved_mqtt_settings", lambda: _SETTINGS)
+    monkeypatch.setattr(ehal_mqtt, "refresh_ehal_mqtt", lambda _s: applied.set() or "topics")
+    monkeypatch.setattr(ehal_mqtt, "_watch_thread", None)
+    monkeypatch.setattr(ehal_mqtt, "_watch_stop", threading.Event())
+    ehal_mqtt.start_mqtt_config_watch(interval_s=0.01)
+    try:
+        first = ehal_mqtt._watch_thread
+        ehal_mqtt.start_mqtt_config_watch(interval_s=0.01)
+        assert ehal_mqtt._watch_thread is first
+        assert applied.wait(2.0)
+    finally:
+        ehal_mqtt._watch_stop.set()
+        first.join(timeout=2.0)
+
+
+def test_config_watch_is_not_started_in_shadow_mode(monkeypatch):
+    monkeypatch.setattr("runtime_store.shadow.mode.is_shadow_mode", lambda: True)
+    monkeypatch.setattr(ehal_mqtt, "_watch_thread", None)
+    ehal_mqtt.start_mqtt_config_watch(interval_s=0.01)
+    assert ehal_mqtt._watch_thread is None
+
+
+def test_new_solcast_branch_is_subscribed_with_a_fresh_ingest(carrier, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(ehal_mqtt, "_planning_tz", lambda: __import__("zoneinfo").ZoneInfo("Europe/Zurich"))
+    instance, client = carrier.carrier, carrier.client
+    instance._on_connect(client, None, None, _OK, None)
+    assert instance._solcast is None
+    instance.apply_topics(replace(_SETTINGS, pv_solcast={"dach_sued": "solcast/sum"}))
+    assert client.subscribed[-1] == [("solcast/sum/+", 0)]
+    assert instance._solcast is not None

@@ -649,7 +649,8 @@ def start_mqtt_config_watch(interval_s: float = CONFIG_WATCH_INTERVAL_S) -> None
 
     if is_shadow_mode() or _watch_thread is not None:
         return
-    watch = MqttConfigWatch()
+    # Module lookups at start time (not the defaults bound at class definition).
+    watch = MqttConfigWatch(load=saved_mqtt_settings, mtimes=_watched_mtimes, apply=refresh_ehal_mqtt)
 
     def _loop() -> None:
         while not _watch_stop.wait(interval_s):
