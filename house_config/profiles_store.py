@@ -321,9 +321,11 @@ def _normalize_profile(
     region = fields.pop("region")
     eur_chf_rate = fields.pop("eur_chf_rate")
     horizon_fields = normalize_horizon_fields(raw, label=where)
+    from data.pv_icon_fog_check import normalize_fog_check_fields
     from data.pv_intraday_correction import normalize_correction_fields
 
     pv_correction_fields = normalize_correction_fields(raw, label=where)
+    pv_correction_fields.update(normalize_fog_check_fields(raw, label=where))
     normalized_consumers = _normalize_profile_consumers(
         consumers_raw,
         profile_id=profile_id,
@@ -747,9 +749,11 @@ def _serialize_profile(profile: dict) -> dict:
         out["default_pv_azimuth"] = profile["default_pv_azimuth"]
     out["netznutzung"] = normalize_netznutzung_config(profile.get("netznutzung"))
     out.update(stored_horizon_fields(profile))
+    from data.pv_icon_fog_check import stored_fog_check_fields
     from data.pv_intraday_correction import stored_correction_fields
 
     out.update(stored_correction_fields(profile))
+    out.update(stored_fog_check_fields(profile))
     return out
 
 

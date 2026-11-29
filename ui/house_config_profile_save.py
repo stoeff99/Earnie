@@ -19,6 +19,7 @@ import os
 
 import streamlit as st
 
+from data.pv_icon_fog_check import stored_fog_check_fields
 from data.pv_intraday_correction import stored_correction_fields
 from data.solar_horizon import stored_horizon_fields
 
@@ -274,6 +275,7 @@ def _perform_house_profile_save(
                 "default_pv_azimuth": location["default_pv_azimuth"],
                 **stored_horizon_fields(location),
                 **stored_correction_fields(location),
+                **stored_fog_check_fields(location),
                 "netznutzung": netznutzung,
                 "consumers": resolved,
                 "total_profile_csv": hist["total_profile_csv"],
@@ -358,6 +360,7 @@ def _render_house_profile_save(
         "default_pv_azimuth": location["default_pv_azimuth"],
         **stored_horizon_fields(location),
         **stored_correction_fields(location),
+        **stored_fog_check_fields(location),
         "netznutzung": location["netznutzung"],
         "consumers": resolved,
         "total_profile_csv": hist["total_profile_csv"],

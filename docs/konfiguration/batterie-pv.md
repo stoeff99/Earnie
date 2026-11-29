@@ -142,6 +142,37 @@ Alle Werte sind Pflicht, wenn der Abschnitt im Hausprofil steht; der Hauskonfigu
 
 **Log:** je Zyklus eine Zeile, z. B. `PV-Nebelkorrektur: Nebel (74/335 W/m², k=0.22, Mittel 0.22), PV 1.24 / Prognose 4.80 kW → Faktor 0.26 (zurück zur Prognose über 4 h), Rest heute 14.2 → 6.1 kWh.` Ohne Nebel: `… kein Nebel (…) — Prognose unverändert.`
 
+<a id="icon-nebelpruefung"></a>
+
+### ICON-Nebelprüfung (Prognose für die nächsten Tage)
+
+Die PV-Nebelkorrektur kann nur messen, was heute ist. Für die nächsten Tage, und damit für die Entscheidung, ob die Batterie nachts aus dem Netz laden soll, prüft Earnie die PV-Prognose gegen das Wettermodell von MeteoSwiss (ICON-CH1/CH2, über Open-Meteo). Solcast bzw. forecast.solar bleiben die Quelle; ICON entscheidet nur, **welche Stunden Nebelstunden** sind.
+
+**Einrichten:** Im Hauskonfigurator unter **Standort** den Schalter **ICON-Nebelprüfung (Prognose)** einschalten. Eine Wetterstation ist dafür nicht nötig.
+
+**So rechnet Earnie (jeder Zyklus):**
+
+1. **Nebelstunde:** ICON erwartet in dieser Stunde mindestens **Nebel ab Bewölkung** (Vorschlag 90 %). Gezählt werden nach Wahl die **tiefen oder mittleren Wolken** (Vorschlag) oder die **Gesamtbewölkung**. Dünne hohe Wolken allein lassen viel Licht durch; deshalb zählen sie im Vorschlag nicht.
+2. **Begrenzen:** In einer Nebelstunde gilt höchstens ICON-Einstrahlung auf das PV-Feld / 1000 × kWp × **Nebelfaktor** (Vorschlag 0,15). Ist die Prognose schon niedriger, bleibt sie.
+3. **Morgennebel gilt bis Tagesende** (Vorschlag ein): ICON löst Hochnebel oft zu früh auf. Erwartet ICON vor 12 Uhr Nebel, zählt der Rest dieses Tages ebenfalls als Nebel. Kommt die Sonne heute doch durch, hebt die Messung der PV-Nebelkorrektur die Prognose wieder.
+4. **Heute:** Sobald die PV-Nebelkorrektur misst (Sonne über 8°, frischer Strahlungswert, gemessene PV-Leistung), gilt für heute nur die Messung. Vorher, also nachts und am frühen Morgen, gilt auch für heute die ICON-Prüfung.
+
+| Feld (`pv_icon_fog_check`) | Vorschlag | Bedeutung |
+| ---- | ---- | --------- |
+| `enabled` | – | Schalter im Hauskonfigurator. Ausgeschaltet bleiben die Werte gespeichert. |
+| `cloud_layers` | `low_mid` | `low_mid`: höherer Wert von tiefer und mittlerer Bewölkung; `total`: Gesamtbewölkung. |
+| `fog_cloud_pct` | 90 % | Ab dieser Bewölkung gilt die Stunde als Nebelstunde. |
+| `fog_factor` | 0,15 | Faktor auf die ICON-Einstrahlung in Nebelstunden. |
+| `hold_rest_of_day` | ein | Morgennebel (vor 12 Uhr) gilt bis Tagesende. |
+
+**Grenzen:**
+
+- ICON rechnet etwa 4½ Tage voraus; Stunden danach bleiben unverändert.
+- Antwortet Open-Meteo nicht, bleibt die Prognose unverändert (WARNING im Log).
+- Nur die Live-Planung.
+
+**Log:** je Zyklus eine Zeile, z. B. `ICON-Nebelprüfung (max(tief, mittel) ≥ 90 %, Faktor 0.15, Nebel bis Tagesende); heute gilt die Messung: 30.11. 9 Nebelstunde(n) 9.9 → 2.2 kWh`.
+
 <a id="horizont"></a>
 
 ### Horizont (Verschattung durch Gelände und Gebäude)

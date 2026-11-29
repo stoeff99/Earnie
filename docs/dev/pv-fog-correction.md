@@ -1,7 +1,7 @@
 # PV fog correction
 
 Fork feature (stoeff99/Earnie). Step 1 (**intraday correction from the weather station**)
-is implemented; step 2 (**ICON fog check for tomorrow**) is planned.
+and step 2 (**ICON fog check for the next days**) are implemented.
 
 ## Problem
 
@@ -76,16 +76,34 @@ proposes them. User docs: `docs/konfiguration/batterie-pv.md#pv-nebelkorrektur`.
 One log line per cycle (applied: factor, kWh rest of today before → after; not applied:
 reason). Not yet: raw vs corrected PV in the Monitor chart.
 
-## Step 2: ICON fog check for tomorrow (planned)
+## Step 2: ICON fog check for the next days (implemented)
 
-Day-ahead the expensive decision is the night grid charge. Proposal (discussion 29.11.):
-keep Solcast / forecast.solar; in hours where MeteoSwiss ICON (`meteoswiss_icon_seamless`)
-has **max(low, mid) cloud ≥ 90 %** (total cover minus high cloud — thin cirrus alone lets
-much light through), cap the forecast at ICON's fog value. Do not trust ICON's hour of fog
-*end*: a day with forecast morning fog counts as at risk for the whole day; step 1 lifts it
-when the sun actually breaks through. The cloud layer choice stays configurable until the
-comparison logger has data. Branch `feat/pv-meteoswiss-icon` has reusable ICON
-fetch/parse/horizon code.
+`data/pv_icon_fog_check.py`, called right after step 1 in `assemble_live_planning_rows`.
+Solcast / forecast.solar stay the source; MeteoSwiss ICON (`meteoswiss_icon_seamless`)
+only marks fog hours:
+
+```
+fog hour: cloud(h) ≥ fog_cloud_pct, cloud = max(low, mid)  (cloud_layers = low_mid)
+                                        or total            (cloud_layers = total)
+PV(h)   = min(PV_forecast(h), GTI(h)/1000 × kWp × fog_factor)
+```
+
+- `max(low, mid)`: total cover minus high cloud. On 29.11. ICON had low 0 % but mid 100 %
+  in the afternoon (it was still foggy); thin cirrus alone lets much light through.
+- `hold_rest_of_day`: fog before 12:00 local holds until sunset — ICON dissolves it too
+  early. Step 1 lifts it today when the sun actually breaks through.
+- Today: skipped once step 1 has a measurement (`apply_live_correction` returns
+  `today_measured`); before that (night, low sun, no sensor) the check covers today too.
+- Per PV system (own tilt/azimuth GTI, manual horizon applied), cached 30 min.
+- Hours past ICON's reach unchanged; failed request: unchanged + WARNING.
+
+House profile block `pv_icon_fog_check`: `enabled`, `cloud_layers` (`low_mid`),
+`fog_cloud_pct` (90), `fog_factor` (0.15), `hold_rest_of_day` (true); all required.
+User docs: `docs/konfiguration/batterie-pv.md#icon-nebelpruefung`.
+
+First live check (29.11., Solcast for 30.11. = 9.9 kWh; ICON low cloud 94–99 % until
+11:00, then 76–84 %): with `hold_rest_of_day` 9 fog hours, 9.9 → 2.2 kWh; without it
+4 fog hours, 9.9 → 9.2 kWh. The measured 30.11. decides whether the rule holds.
 
 ## Later
 
