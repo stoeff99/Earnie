@@ -32,12 +32,14 @@ def link(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return state
 
 
-def _push(ehal_id: str, raw: str, *, ago: timedelta, on_change: bool = True) -> None:
+def _push(
+    ehal_id: str, raw: str, *, ago: timedelta, on_change: bool = True, now: datetime = NOW
+) -> None:
     inbox.record_push(
         ehal_id,
         raw,
         "mqtt:broker:1883",
-        now=NOW - ago,
+        now=now - ago,
         publish=inbox.PUBLISH_ON_CHANGE if on_change else "",
     )
 
@@ -129,7 +131,8 @@ def test_session_state_comes_from_the_status_file_without_a_carrier(tmp_path, mo
 def test_signal_list_shows_quiet_on_change_topic_as_ok(link):
     from ehal.signal_list import _read_match
 
-    _push(SOC_ID, "80", ago=timedelta(days=2))
+    # _read_match judges the age against the real clock, so push relative to it.
+    _push(SOC_ID, "80", ago=timedelta(days=2), now=datetime.now(timezone.utc))
     kind, text = _read_match(SOC_ID, inbox.memory_snapshot())
     assert kind == "ok"
     assert "bei Änderung" in text

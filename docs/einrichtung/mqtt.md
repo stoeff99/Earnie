@@ -90,7 +90,7 @@ Werte, die ein anderes System schon auf den Broker schreibt, kann Earnie direkt 
 
 1. Unter **Smarthome-Backend → MQTT-Broker (optional)** in der Tabelle **Fremde Topics zuordnen** eine Zeile hinzufügen.
 2. **Quell-Topic:** das exakte Topic eintragen (ohne `#` oder `+`).
-3. **EHAL-Signal:** das Signal aus der Liste wählen, z. B. `ev.e_auto.sens_evcs_soc_act` für den Ladestand des E-Autos. Die Liste zeigt die lesbaren Signale der konfigurierten Komponenten, wie in der Signalliste auf **EHAL-Com**.
+3. **EHAL-Signal:** das Signal aus der Liste wählen, z. B. `ev.e_auto.sens_evcs_soc_act` für den Ladestand des E-Autos. Die Liste zeigt die lesbaren Signale der konfigurierten Komponenten, wie in der Signalliste auf **EHAL-Com**. Für die [PV-Nebelkorrektur](../konfiguration/batterie-pv.md#pv-nebelkorrektur) die Globalstrahlung der Wetterstation (W/m²) auf `sens_solar_radiation` legen, z. B. `Weather/cur/sr` des LoxBerry-Plugins Weather4Lox.
 4. Speichern und den Optimierer-Dienst neu starten.
 
 **So verarbeitet Earnie die Werte:**

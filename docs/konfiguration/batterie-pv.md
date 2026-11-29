@@ -105,6 +105,43 @@ Earnie holt die PV-Prognose je PV-Feld in dieser Reihenfolge:
 
 Die Quelle je PV-Feld steht im Laufzustand (`optimizer_run_state.json`, Feld `pv_forecast_sources`: `forecast_solar`, `open_meteo` oder `none` bei 0 kWp).
 
+<a id="pv-nebelkorrektur"></a>
+
+### PV-Nebelkorrektur (Wetterstation)
+
+Bei Hochnebel liegen alle PV-Prognosen (forecast.solar, Solcast, auch das Wettermodell von MeteoSwiss) oft weit zu hoch, und keine sagt zuverlässig voraus, **wann** sich der Nebel auflöst. Mit einer Wetterstation, die die Globalstrahlung misst, korrigiert Earnie die Prognose für den laufenden Tag aus der Messung.
+
+**Einrichten:**
+
+1. Die Strahlung der Wetterstation (W/m²) dem Signal `sens_solar_radiation` zuordnen, z. B. mit dem LoxBerry-Plugin Weather4Lox das Topic `Weather/cur/sr`, siehe [Fremde Topics zuordnen](../einrichtung/mqtt.md#fremde-topics-zuordnen-z-b-iobroker).
+2. Im Hauskonfigurator unter **Standort** den Schalter **PV-Nebelkorrektur (Wetterstation)** einschalten. Der Abschnitt zeigt den zuletzt empfangenen Strahlungswert.
+
+**So rechnet Earnie (jeder Zyklus, alle 15 min):**
+
+1. **Nebel erkennen:** Klarheitsindex = gemessene Strahlung / Strahlung bei klarem Himmel zur selben Zeit am Standort. Earnie mittelt ihn über 30 min. Liegt er unter **Nebel unter Klarheitsindex** (Vorschlag 0,35), gilt Nebel. Hochnebel liegt typisch bei 0,1–0,3, Sonne bei 0,7 und mehr.
+2. **Faktor:** Bei Nebel teilt Earnie die gemessene PV-Leistung durch die Prognose für jetzt. Beispiel: 1,2 kW gemessen, 4,8 kW prognostiziert → Faktor 0,25. Der Faktor liegt zwischen **Mindestfaktor** und 1; die Korrektur senkt die Prognose nur, sie hebt sie nie an.
+3. **Anwenden:** Die Prognose für den Rest des Tages wird mit dem Faktor multipliziert. Über die **Rückkehr zur Prognose** (Vorschlag 4 h) steigt er gleichmäßig wieder auf 1. Morgen bleibt unverändert.
+4. Löst sich der Nebel auf, steigt der Klarheitsindex, und ab dem nächsten Zyklus gilt wieder die unveränderte Prognose.
+
+| Feld (`pv_intraday_correction`) | Vorschlag | Bedeutung |
+| ---- | ---- | --------- |
+| `enabled` | – | Schalter im Hauskonfigurator. Ausgeschaltet bleiben die Werte gespeichert. |
+| `fog_clearness_max` | 0,35 | Unter diesem Klarheitsindex gilt Nebel. |
+| `fade_hours` | 4 h | Zeit, in der der Faktor wieder auf 1 steigt. |
+| `min_factor` | 0,05 | Untergrenze des Faktors. |
+| `max_sensor_age_min` | 15 min | Ältere Strahlungswerte gelten als fehlend. |
+
+Alle Werte sind Pflicht, wenn der Abschnitt im Hausprofil steht; der Hauskonfigurator schlägt sie vor.
+
+**Grenzen:**
+
+- Unter 8° Sonnenhöhe (früh morgens, im Dezember bis etwa eine Stunde nach Sonnenaufgang) korrigiert Earnie nicht: Dort sind Modell und Sensor zu ungenau.
+- **Fehlt der Strahlungswert** oder ist er zu alt, oder fehlt die gemessene PV-Leistung, plant Earnie mit der unveränderten Prognose und meldet das als WARNING.
+- Ein schneebedeckter Sensor sieht aus wie Nebel. Earnie korrigiert dann ebenfalls; im Log ist der Klarheitsindex zu sehen.
+- Nur die Live-Planung; Szenarien-Explorer und Backtesting bleiben unverändert.
+
+**Log:** je Zyklus eine Zeile, z. B. `PV-Nebelkorrektur: Nebel (74/335 W/m², k=0.22, Mittel 0.22), PV 1.24 / Prognose 4.80 kW → Faktor 0.26 (zurück zur Prognose über 4 h), Rest heute 14.2 → 6.1 kWh.` Ohne Nebel: `… kein Nebel (…) — Prognose unverändert.`
+
 <a id="horizont"></a>
 
 ### Horizont (Verschattung durch Gelände und Gebäude)

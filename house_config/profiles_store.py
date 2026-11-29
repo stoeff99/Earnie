@@ -321,6 +321,9 @@ def _normalize_profile(
     region = fields.pop("region")
     eur_chf_rate = fields.pop("eur_chf_rate")
     horizon_fields = normalize_horizon_fields(raw, label=where)
+    from data.pv_intraday_correction import normalize_correction_fields
+
+    pv_correction_fields = normalize_correction_fields(raw, label=where)
     normalized_consumers = _normalize_profile_consumers(
         consumers_raw,
         profile_id=profile_id,
@@ -394,6 +397,7 @@ def _normalize_profile(
         spec["eur_chf_rate"] = eur_chf_rate
     # Only with a stored horizon (SUSI P3a): no field means no horizon, as before.
     spec.update(stored_horizon_fields(horizon_fields))
+    spec.update(pv_correction_fields)
     return spec
 
 
@@ -743,6 +747,9 @@ def _serialize_profile(profile: dict) -> dict:
         out["default_pv_azimuth"] = profile["default_pv_azimuth"]
     out["netznutzung"] = normalize_netznutzung_config(profile.get("netznutzung"))
     out.update(stored_horizon_fields(profile))
+    from data.pv_intraday_correction import stored_correction_fields
+
+    out.update(stored_correction_fields(profile))
     return out
 
 
