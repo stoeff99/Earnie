@@ -14,7 +14,7 @@ Typische Einsätze:
 3. **MQTT aktivieren** anhaken und **Broker-IP / Hostname**, **Port** (Standard 1883), **Benutzername** und **Passwort** eintragen.
 4. Optional das **Topic-Präfix** anpassen (Standard `earnie`).
 5. Mit **Verbindung testen** prüfen, ob der Broker die Anmeldung annimmt.
-6. **Speichern** und den **Optimierer-Dienst** neu starten. Erst beim Start verbindet sich Earnie mit dem Broker.
+6. **Speichern.** Der laufende Optimierer-Dienst übernimmt die Einstellungen innerhalb von etwa 5 Sekunden, ein Neustart ist nicht nötig (siehe [Änderungen übernehmen](#änderungen-übernehmen)).
 
 Ein leeres Passwortfeld behält das gespeicherte Passwort. Zum Entfernen **Gespeichertes Passwort entfernen** anhaken.
 
@@ -91,7 +91,7 @@ Werte, die ein anderes System schon auf den Broker schreibt, kann Earnie direkt 
 1. Unter **Smarthome-Backend → MQTT-Broker (optional)** in der Tabelle **Fremde Topics zuordnen** eine Zeile hinzufügen.
 2. **Quell-Topic:** das exakte Topic eintragen (ohne `#` oder `+`).
 3. **EHAL-Signal:** das Signal aus der Liste wählen, z. B. `ev.e_auto.sens_evcs_soc_act` für den Ladestand des E-Autos. Die Liste zeigt die lesbaren Signale der konfigurierten Komponenten, wie in der Signalliste auf **EHAL-Com**. Für die [PV-Nebelkorrektur](../konfiguration/batterie-pv.md#pv-nebelkorrektur) die Globalstrahlung der Wetterstation (W/m²) auf `sens_solar_radiation` legen, z. B. `Weather/cur/sr` des LoxBerry-Plugins Weather4Lox.
-4. Speichern und den Optimierer-Dienst neu starten.
+4. Speichern. Earnie abonniert das neue Topic innerhalb von etwa 5 Sekunden, ohne Neustart.
 
 **So verarbeitet Earnie die Werte:**
 
@@ -118,7 +118,7 @@ Earnie kann den Bezugspreis statt aus EPEX aus einer externen Preisreihe über M
    - Typ **Spot** (`spot_hourly`), Land **CH**, Abrechnung je Viertelstunde (Standard),
    - Aufschlag und Abwicklungsgebühr **0**,
    - Preise **ohne** USt, USt **8,1 %**.
-2. Unter **Smarthome-Backend → MQTT-Broker (optional)** bei **Externe Bezugspreise** das **Topic der Preise** eintragen und diesen **Benutzertarif** wählen. Speichern und den Optimierer-Dienst neu starten. Das Topic lässt sich auch ohne Tarif speichern: dann sammelt Earnie nur die Preise und rechnet noch nicht damit. Ein Tarif ohne Topic ist ein Fehler.
+2. Unter **Smarthome-Backend → MQTT-Broker (optional)** bei **Externe Bezugspreise** das **Topic der Preise** eintragen und diesen **Benutzertarif** wählen. Speichern; der laufende Dienst abonniert das Topic ohne Neustart. Das Topic lässt sich auch ohne Tarif speichern: dann sammelt Earnie nur die Preise und rechnet noch nicht damit. Ein Tarif ohne Topic ist ein Fehler.
 3. Im **Szenarienkonfigurator** diesen Tarif als Bezugstarif des Live-Szenarios wählen.
 
 **So rechnet Earnie:**
@@ -141,7 +141,7 @@ Earnie rechnet die PV-Prognose standardmäßig mit Forecast.Solar. Forecast.Sola
 2. Unter **Smarthome-Backend → MQTT-Broker (optional)** in der Tabelle **PV-Prognose von Solcast** eine Zeile je PV-Anlage hinzufügen:
    - **PV-Anlage:** die PV-Anlage des Live-Szenarios (z. B. `dach_sued`).
    - **Solcast-Topic:** der Zweig des Plugins, z. B. `solcast/system_1` für das erste System oder `solcast/sum` für die Summe aller Systeme. Ohne `/` am Ende.
-3. Speichern und den Optimierer-Dienst neu starten.
+3. Speichern. Der laufende Dienst abonniert den Zweig ohne Neustart.
 
 PV-Anlagen ohne Zeile rechnen weiter mit Forecast.Solar. Hat Earnie mehrere PV-Anlagen, braucht jede ihr eigenes Solcast-System; `solcast/sum` passt nur, wenn Earnie eine einzige PV-Anlage hat.
 
@@ -157,6 +157,18 @@ PV-Anlagen ohne Zeile rechnen weiter mit Forecast.Solar. Hat Earnie mehrere PV-A
 - Unter der Tabelle zeigt Earnie je Zuordnung die gespeicherten Stunden, den letzten Solcast-Abruf des Plugins und den letzten Empfang.
 
 > **Hinweis:** Die Ausrichtung der Anlage (kWp, Neigung, Azimut) stellst du bei Solcast bzw. im Plugin ein, nicht in Earnie. Prüfe dort, ob die Angaben zur Anlage im Hausprofil passen.
+
+## Änderungen übernehmen
+
+Der Optimierer-Dienst prüft alle 5 Sekunden, ob `config.json` oder `config/.env` geändert wurden, und übernimmt die gespeicherten MQTT-Einstellungen:
+
+| Geändert | Was Earnie tut |
+|---|---|
+| Fremde Topics, Topic der Preise, Solcast-Topics | Abonniert neue Topics und beendet entfernte auf der bestehenden Verbindung. Gehaltene Werte bleiben gültig. |
+| Broker, Port, Benutzername, Passwort, Topic-Präfix | Trennt die Verbindung und verbindet sich neu. |
+| **MQTT aktivieren** an oder aus | Startet bzw. beendet die Verbindung. |
+
+Das Log meldet jede Übernahme („MQTT topics updated without restart …“ bzw. „MQTT broker settings changed — reconnecting …“). Ist eine von Hand geänderte `config.json` ungültig, steht ein Fehler im Log, und Earnie arbeitet mit den bisherigen Einstellungen weiter.
 
 ## Verbindungsstatus
 

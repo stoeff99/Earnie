@@ -251,8 +251,8 @@ def render_mqtt_connection_form(*, form_key: str = "ehal_mqtt_form") -> None:
         "Optional, zusätzlich zum gewählten Backend: Telemetrie kommt über "
         "`<Präfix>/telemetry/<EHAL-ID>`, Sollwerte gehen auf `<Präfix>/status` und "
         "`<Präfix>/setpoint/<EHAL-ID>`. Das Passwort steht in `.env`, der Rest in "
-        "`config.json` unter `ehal.mqtt`. Änderungen gelten nach einem Neustart des "
-        "Optimierer-Dienstes."
+        "`config.json` unter `ehal.mqtt`. Der laufende Optimierer-Dienst übernimmt "
+        "gespeicherte Änderungen nach etwa 5 Sekunden, ohne Neustart."
     )
     _render_link_caption()
     _render_price_feed_caption()

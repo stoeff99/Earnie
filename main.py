@@ -1386,7 +1386,7 @@ if __name__ == "__main__":
         run_tariff_plausibility_on_startup,
         run_timezone_check_on_startup,
     )
-    from integrations.ehal_mqtt import start_ehal_mqtt
+    from integrations.ehal_mqtt import start_ehal_mqtt, start_mqtt_config_watch
     from integrations.ehal_request_http import start_ehal_request_http
 
     from runtime_store.clock_skew import install_requests_hook
@@ -1400,6 +1400,8 @@ if __name__ == "__main__":
         # HTTP always; MQTT only with ehal.mqtt.enabled — both feed the same push inbox.
         start_ehal_request_http(config.get_ehal_http_port())
         start_ehal_mqtt()
+        # Topic map / broker changes saved in the UI apply without a daemon restart.
+        start_mqtt_config_watch()
 
     prepare_loxone_push_inbox_for_startup(start_http_fn=_start_hub_carriers)
     run_loxone_verify_on_startup()

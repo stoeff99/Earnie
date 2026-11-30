@@ -187,6 +187,25 @@ def make_paho_client(client_id: str) -> Any:
     )
 
 
+def subscription_topics(settings: MqttSettings) -> list[str]:
+    """Every topic filter the carrier subscribes for ``settings``, in subscribe order."""
+    prefix = settings.topic_prefix
+    topics = [topic(prefix, TOPIC_TELEMETRY, "#"), topic(prefix, TOPIC_REQUEST_OPTIMIZE)]
+    if settings.price_topic:
+        topics.append(settings.price_topic)
+    topics.extend(settings.topic_map)
+    topics.extend(topic(branch, "+") for branch in sorted(set(settings.pv_solcast.values())))
+    return topics
+
+
+# A change in one of these needs a new broker session; the rest is a re-subscribe.
+CONNECTION_FIELDS = ("enabled", "host", "port", "username", "password", "topic_prefix")
+
+
+def needs_reconnect(old: MqttSettings, new: MqttSettings) -> bool:
+    return any(getattr(old, name) != getattr(new, name) for name in CONNECTION_FIELDS)
+
+
 class EhalMqttCarrier:
     """One broker connection: subscribes telemetry, publishes status every interval."""
 
@@ -229,14 +248,7 @@ class EhalMqttCarrier:
             return
         self._refused = False
         prefix = self.settings.topic_prefix
-        subscriptions = [
-            (topic(prefix, TOPIC_TELEMETRY, "#"), 0),
-            (topic(prefix, TOPIC_REQUEST_OPTIMIZE), 0),
-        ]
-        if self.settings.price_topic:
-            subscriptions.append((self.settings.price_topic, 0))
-        subscriptions.extend((mapped, 0) for mapped in self.settings.topic_map)
-        subscriptions.extend((topic(branch, "+"), 0) for branch in sorted(self._solcast_branches))
+        subscriptions = [(name, 0) for name in subscription_topics(self.settings)]
         if self._solcast_branches:
             from data.solcast_forecast import SolcastIngest
 
@@ -383,6 +395,36 @@ class EhalMqttCarrier:
         with self._lock:
             return self._connected
 
+    def apply_topics(self, new: MqttSettings) -> tuple[list[str], list[str]]:
+        """Take over changed topics (mapping, prices, Solcast) on the running session.
+
+        Only for changes that keep the broker session (:func:`needs_reconnect` is False).
+        Returns ``(added, removed)`` topic filters. While disconnected the next connect
+        subscribes the new set.
+        """
+        if needs_reconnect(self.settings, new):
+            raise ValueError("apply_topics: broker/login/prefix changed — reconnect instead")
+        old_topics = subscription_topics(self.settings)
+        new_topics = subscription_topics(new)
+        added = [name for name in new_topics if name not in old_topics]
+        removed = [name for name in old_topics if name not in new_topics]
+        branches = frozenset(new.pv_solcast.values())
+        if branches and self._solcast is None:
+            from data.solcast_forecast import SolcastIngest
+
+            self._solcast = SolcastIngest(tz=_planning_tz())
+        # Swap settings before subscribing: retained values may arrive at once.
+        self.settings = new
+        self._solcast_branches = branches
+        self._unparsed_topics.difference_update(removed)
+        client = self._client
+        if client is not None and self.is_connected():
+            if removed:
+                client.unsubscribe(removed)
+            if added:
+                client.subscribe([(name, 0) for name in added])
+        return added, removed
+
     # --- publish --------------------------------------------------------------------------
 
     def _build_status(self) -> Mapping[str, float | int]:
@@ -486,6 +528,139 @@ def stop_ehal_mqtt() -> None:
         _carrier = None
     if carrier is not None:
         carrier.stop()
+
+
+REFRESH_UNCHANGED = "unchanged"
+REFRESH_TOPICS = "topics"
+REFRESH_RESTARTED = "restarted"
+REFRESH_STARTED = "started"
+REFRESH_STOPPED = "stopped"
+CONFIG_WATCH_INTERVAL_S = 5.0
+
+
+def refresh_ehal_mqtt(settings: MqttSettings) -> str:
+    """Bring the running carrier in line with saved ``settings`` (no daemon restart).
+
+    Topic changes (mapping, price topic, Solcast) are re-subscribed on the running
+    session; broker, login or prefix changes reconnect; ``enabled`` starts or stops it.
+    """
+    with _carrier_lock:
+        current = _carrier
+    if current is None:
+        if not settings.enabled:
+            return REFRESH_UNCHANGED
+        started = start_ehal_mqtt(settings)
+        return REFRESH_STARTED if started is not None else REFRESH_UNCHANGED
+    if current.settings == settings:
+        return REFRESH_UNCHANGED
+    if needs_reconnect(current.settings, settings):
+        stop_ehal_mqtt()
+        if not settings.enabled:
+            logger.info("MQTT carrier stopped: ehal.mqtt.enabled is now false")
+            return REFRESH_STOPPED
+        logger.info(
+            "MQTT broker settings changed — reconnecting to %s:%s (prefix %s)",
+            settings.host,
+            settings.port,
+            settings.topic_prefix,
+        )
+        start_ehal_mqtt(settings)
+        return REFRESH_RESTARTED
+    added, removed = current.apply_topics(settings)
+    logger.info(
+        "MQTT topics updated without restart: subscribed %s, unsubscribed %s",
+        added or "–",
+        removed or "–",
+    )
+    return REFRESH_TOPICS
+
+
+def saved_mqtt_settings() -> MqttSettings:
+    """``ehal.mqtt`` as saved right now (``config.json`` + ``.env``), not the loaded config.
+
+    The password follows the daemon's load order: ``.env`` wins when it has the key,
+    otherwise the process environment (e.g. set by Docker).
+    """
+    import config
+    from runtime_store.dotenv_io import _dotenv_values_safe
+    from runtime_store.persist_paths import resolve_dotenv_path
+    from settings.mqtt_settings import PASSWORD_ENV, parse_mqtt_block
+
+    with open(config.CONFIG.config_path, encoding="utf-8") as handle:
+        raw = json.load(handle)
+    ehal = raw.get("ehal") if isinstance(raw, dict) else None
+    block = ehal.get("mqtt") if isinstance(ehal, dict) else None
+    dotenv = _dotenv_values_safe(resolve_dotenv_path())
+    password = dotenv.get(PASSWORD_ENV) if PASSWORD_ENV in dotenv else os.getenv(PASSWORD_ENV)
+    return parse_mqtt_block(block, password=str(password or ""))
+
+
+def _watched_mtimes() -> tuple[float | None, ...]:
+    import config
+    from runtime_store.persist_paths import resolve_dotenv_path
+
+    stamps: list[float | None] = []
+    for path in (config.CONFIG.config_path, resolve_dotenv_path()):
+        try:
+            stamps.append(os.stat(path).st_mtime)
+        except OSError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
+class MqttConfigWatch:
+    """Applies saved MQTT settings to the running carrier when ``config.json``/``.env`` change."""
+
+    def __init__(
+        self,
+        *,
+        load: Callable[[], MqttSettings] = saved_mqtt_settings,
+        mtimes: Callable[[], tuple[float | None, ...]] = _watched_mtimes,
+        apply: Callable[[MqttSettings], str] = refresh_ehal_mqtt,
+    ) -> None:
+        self._load = load
+        self._mtimes = mtimes
+        self._apply = apply
+        self._seen = mtimes()
+
+    def check_once(self) -> str | None:
+        """One poll; returns the refresh result, or ``None`` when no file changed."""
+        stamps = self._mtimes()
+        if stamps == self._seen:
+            return None
+        self._seen = stamps
+        try:
+            settings = self._load()
+        except (OSError, ValueError) as exc:
+            # The running carrier keeps its last valid settings; the UI validates on save.
+            logger.error("MQTT settings changed but not applied: %s", exc)
+            return None
+        return self._apply(settings)
+
+
+_watch_thread: threading.Thread | None = None
+_watch_stop = threading.Event()
+
+
+def start_mqtt_config_watch(interval_s: float = CONFIG_WATCH_INTERVAL_S) -> None:
+    """Daemon: pick up MQTT settings saved in the UI within ``interval_s``; idempotent."""
+    global _watch_thread
+    from runtime_store.shadow.mode import is_shadow_mode
+
+    if is_shadow_mode() or _watch_thread is not None:
+        return
+    # Module lookups at start time (not the defaults bound at class definition).
+    watch = MqttConfigWatch(load=saved_mqtt_settings, mtimes=_watched_mtimes, apply=refresh_ehal_mqtt)
+
+    def _loop() -> None:
+        while not _watch_stop.wait(interval_s):
+            try:
+                watch.check_once()
+            except Exception:  # noqa: BLE001 — keep watching on the next tick
+                logger.exception("MQTT settings refresh failed")
+
+    _watch_thread = threading.Thread(target=_loop, name="ehal-mqtt-config-watch", daemon=True)
+    _watch_thread.start()
 
 
 def probe_broker(
