@@ -332,6 +332,7 @@ def apply_fog_check(
     lon = float(config.get("LONGITUDE", cast=float))
     skip_day = now_local.date() if today_measured else None
     days: dict[date, DayCheck] = {}
+    errors: list[str] = []
     out: dict[str, list[float]] = {}
     for sid, values in by_system.items():
         system = systems.get(sid)
@@ -352,6 +353,7 @@ def apply_fog_check(
             logger.warning(
                 "ICON-Nebelprüfung %s: ICON nicht verfügbar (%s) — Prognose unverändert.", sid, exc
             )
+            errors.append(f"{sid}: ICON nicht verfügbar ({exc})")
             out[sid] = values
             continue
         out[sid] = cap_series(
@@ -365,6 +367,11 @@ def apply_fog_check(
             skip_day=skip_day,
             days=days,
         )
+    from data.pv_fog_status import record_icon
+
+    record_icon(
+        planning_now(ZoneInfo(tz_name)), today_measured=today_measured, days=days, errors=errors
+    )
     shown = [day for day in sorted(days) if days[day].kwh_before > 0.0][:3]
     logger.info(
         "ICON-Nebelprüfung (%s ≥ %g %%, Faktor %.2f%s)%s: %s",

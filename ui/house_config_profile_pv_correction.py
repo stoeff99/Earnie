@@ -5,6 +5,9 @@ values (``enabled: false``); a profile that never had the block gets none.
 """
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import streamlit as st
 
 from data.pv_intraday_correction import PROFILE_KEY, PROPOSAL, RADIATION_EHAL_ID
@@ -26,6 +29,26 @@ def _radiation_status() -> str:
         f"Noch kein Wert für `{RADIATION_EHAL_ID}` empfangen. In **EHAL-Com → MQTT** das Topic "
         "der Wetterstation (z. B. `Weather/cur/sr`) diesem Signal zuordnen."
     )
+
+
+def _fog_status() -> tuple[dict, datetime]:
+    import config
+    from data.pv_fog_status import load_status
+    from runtime_store.planning_clock import planning_now
+
+    return load_status(), planning_now(ZoneInfo(config.get_planning_timezone()))
+
+
+def render_fog_summary(existing: dict) -> None:
+    """One line: which fog correction changes the PV forecast for which day."""
+    from data.pv_fog_status import active_summary
+    from data.pv_icon_fog_check import PROFILE_KEY as FOG_KEY
+
+    blocks = [existing.get(key) if isinstance(existing, dict) else None for key in (PROFILE_KEY, FOG_KEY)]
+    if not any(isinstance(block, dict) and block.get("enabled") for block in blocks):
+        return
+    status, now = _fog_status()
+    st.info(active_summary(status, now))
 
 
 def render_pv_correction_section(existing: dict, *, session_scope: str) -> dict:
@@ -50,6 +73,9 @@ def render_pv_correction_section(existing: dict, *, session_scope: str) -> dict:
         return {PROFILE_KEY: {**stored, "enabled": False}}
     values: dict[str, float] = {}
     with st.expander("PV-Nebelkorrektur", expanded=True):
+        from data.pv_fog_status import intraday_line
+
+        st.caption(intraday_line(*_fog_status()))
         st.caption(_radiation_status())
         values["fog_clearness_max"] = float(
             labeled_number_input(
@@ -131,6 +157,9 @@ def render_fog_check_section(existing: dict, *, session_scope: str) -> dict:
             return {}
         return {FOG_KEY: {**stored, "enabled": False}}
     with st.expander("ICON-Nebelprüfung", expanded=True):
+        from data.pv_fog_status import icon_line
+
+        st.caption(icon_line(*_fog_status()))
         layers = labeled_selectbox(
             "Nebel erkennen an",
             options=list(_LAYER_LABELS),

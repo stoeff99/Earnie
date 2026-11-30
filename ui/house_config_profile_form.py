@@ -437,8 +437,11 @@ def _render_profile_identity(ctx: dict) -> tuple[str, str, float, dict, dict, bo
     )
     from ui.house_config_profile_pv_correction import (
         render_fog_check_section,
+        render_fog_summary,
         render_pv_correction_section,
     )
+
+    render_fog_summary(ctx["existing"])
 
     location.update(render_pv_correction_section(ctx["existing"], session_scope=session_scope))
     location.update(render_fog_check_section(ctx["existing"], session_scope=session_scope))

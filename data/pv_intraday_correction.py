@@ -333,6 +333,9 @@ def apply_live_correction(
         radiation=radiation,
         measured_pv_kw=measured,
     )
+    from data.pv_fog_status import record_intraday
+
+    record_intraday(now, result)
     if result.applied:
         logger.info(
             "PV-Nebelkorrektur: %s → Faktor %.2f (zurück zur Prognose über %g h), "

@@ -114,7 +114,7 @@ Bei Hochnebel liegen alle PV-Prognosen (forecast.solar, Solcast, auch das Wetter
 **Einrichten:**
 
 1. Die Strahlung der Wetterstation (W/m²) dem Signal `sens_solar_radiation` zuordnen, z. B. mit dem LoxBerry-Plugin Weather4Lox das Topic `Weather/cur/sr`, siehe [Fremde Topics zuordnen](../einrichtung/mqtt.md#fremde-topics-zuordnen-z-b-iobroker).
-2. Im Hauskonfigurator unter **Standort** den Schalter **PV-Nebelkorrektur (Wetterstation)** einschalten. Der Abschnitt zeigt den zuletzt empfangenen Strahlungswert.
+2. Im Hauskonfigurator unter **Standort** den Schalter **PV-Nebelkorrektur (Wetterstation)** einschalten. Der Abschnitt zeigt das Ergebnis des letzten Laufs (siehe [Anzeige im Hauskonfigurator](#anzeige-nebel)) und den zuletzt empfangenen Strahlungswert.
 
 **So rechnet Earnie (jeder Zyklus, alle 15 min):**
 
@@ -172,6 +172,24 @@ Die PV-Nebelkorrektur kann nur messen, was heute ist. Für die nächsten Tage, u
 - Nur die Live-Planung.
 
 **Log:** je Zyklus eine Zeile, z. B. `ICON-Nebelprüfung (max(tief, mittel) ≥ 90 %, Faktor 0.15, Nebel bis Tagesende); heute gilt die Messung: 30.11. 9 Nebelstunde(n) 9.9 → 2.2 kWh`.
+
+<a id="anzeige-nebel"></a>
+
+### Anzeige im Hauskonfigurator
+
+Ist mindestens eine der beiden Nebelfunktionen eingeschaltet, zeigt **Standort** über den Schaltern, welche Korrektur die PV-Prognose gerade für welchen Tag ändert, z. B.:
+
+> Korrektur der PV-Prognose: heute: PV-Nebelkorrektur (Messung, Faktor 0.18) · 01.12.: ICON-Nebelprüfung (5.0 → 2.1 kWh)
+
+Ohne Korrektur steht dort **keine aktiv**: Earnie plant mit der unveränderten Prognose.
+
+Jeder Abschnitt zeigt zusätzlich das Ergebnis seines letzten Laufs:
+
+- **Aktiv** mit Faktor bzw. Nebelstunden und der Energie vorher → nachher.
+- **Nicht aktiv** mit dem Grund, z. B. `Sonne 6° (< 8°)` oder `ICON erwartet bis 03.12. keinen Nebel`. Fehlt ein Eingangswert (Strahlung, PV-Leistung, Antwort von Open-Meteo), steht ⚠️ davor.
+- Ist das Ergebnis älter als 40 Minuten, steht der Zeitpunkt dabei mit der Frage, ob der Optimierer-Dienst läuft. Solche Ergebnisse zählen in der Zeile oben nicht als aktiv.
+
+Der Optimierer-Dienst schreibt die Ergebnisse je Zyklus nach `runtime/pv_fog_status.json`. Die Seite liest sie beim Öffnen bzw. beim nächsten Neuladen.
 
 <a id="horizont"></a>
 
