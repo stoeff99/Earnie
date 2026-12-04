@@ -662,7 +662,7 @@ def test_profile_netznutzung_arbeitspreis_resolution(tmp_path):
         encoding="utf-8",
     )
     # Own work price = user grid area next to grid_fees.json (data model 5)
-    from house_config.edibert_tariffs import flat_user_grid_area, save_user_grid_area
+    from house_config.tared_tariffs import flat_user_grid_area, save_user_grid_area
 
     import shutil
 
@@ -683,9 +683,9 @@ def test_profile_netznutzung_arbeitspreis_resolution(tmp_path):
         grid_fees_path=str(tmp_path / "grid_fees.json"),
     )
     from data.backtesting_prices import import_brutto_cent_for_slots, pricing_kwargs_from_resolved
-    from data.edibert_slot_prices import grid_fee
+    from data.tared_slot_prices import grid_fee
 
-    assert grid_fee(resolved["_edibert_pricing"]).base_cent_kwh == pytest.approx(5.353)
+    assert grid_fee(resolved["_tared_pricing"]).base_cent_kwh == pytest.approx(5.353)
     kwargs = pricing_kwargs_from_resolved(resolved)
     # Gross tariff: the net own work price gets the tariff's VAT on top.
     assert import_brutto_cent_for_slots([0.0], [datetime(2026, 1, 15, 12)], **kwargs) == [
@@ -994,6 +994,16 @@ def test_eligible_start_hours_shift_cases():
     assert eligible_start_hours(18, 0.0) == frozenset({18})
     assert eligible_start_hours(18, 2.0) == frozenset({16, 17, 18, 19, 20})
     assert len(eligible_start_hours(18, 12.0)) == 24
+
+
+def test_start_window_caption_runs_past_midnight():
+    from house_config.generic_schedule import format_start_window_caption
+
+    assert format_start_window_caption(18, 2.0) == "Erlaubter Start: 16:00–20:00 Uhr."
+    # 18 ± 6 h reaches midnight: the caption shows 12:00 to 00:00, not the sorted hours 00 to 23.
+    assert format_start_window_caption(18, 6.0) == "Erlaubter Start: 12:00–00:00 Uhr."
+    assert format_start_window_caption(2, 4.0) == "Erlaubter Start: 22:00–06:00 Uhr."
+    assert format_start_window_caption(18, 0.5) == "Erlaubter Start: 18:00 Uhr."
 
 
 def test_reject_legacy_start_flexibility():

@@ -150,11 +150,11 @@ def test_finalize_overlays_counter_delta_when_anchored(tmp_path: Path):
     start = datetime(2026, 9, 14, 14, 0, 0)
     readings = {
         "open": {
-            "pv": {"total": 10.0},
+            "pv": {"total": 10.012},
             "grid": {"total": 100.0, "total_neg": 20.0},
         },
         "close": {
-            "pv": {"total": 10.5},
+            "pv": {"total": 10.512},
             "grid": {"total": 100.25, "total_neg": 20.05},
         },
     }
@@ -169,7 +169,7 @@ def test_finalize_overlays_counter_delta_when_anchored(tmp_path: Path):
             now=start + timedelta(seconds=offset),
             force=True,
             state_path=str(state),
-            read_plant=lambda: _plant(pv=9.0, grid=9.0),
+            read_plant=lambda: _plant(pv=2.1, grid=9.0),
             read_soc=lambda: 50.0,
             read_flex_chart=lambda: {},
             read_energy=read_energy,
@@ -349,10 +349,10 @@ def test_finalize_overlays_flex_counter_when_anchored(tmp_path: Path):
     start = datetime(2026, 9, 14, 14, 0, 0)
     readings = {
         "open": {
-            "flex": {"ev": {"total": 10.0}},
+            "flex": {"ev": {"total": 10.012}},
         },
         "close": {
-            "flex": {"ev": {"total": 10.5}},
+            "flex": {"ev": {"total": 10.512}},
         },
     }
     phase = {"n": 0}
@@ -380,3 +380,218 @@ def test_finalize_overlays_flex_counter_when_anchored(tmp_path: Path):
     assert closed["flex_kw"]["merker_only"] == pytest.approx(0.5)
     assert closed["ist_power_source"]["flex"]["ev"] == "counter"
     assert closed["ist_power_source"]["flex"]["merker_only"] == "mean"
+
+
+def test_whole_kwh_pv_counter_keeps_the_mean_and_no_import_counter(tmp_path: Path):
+    """Bug (production 2026-11-23): whole-kWh counters made 4 kW PV spikes in Chart 1."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 11, 23, 17, 45, 0)
+    readings = {
+        "open": {"pv": {"total": 40240.0}, "grid": {"total": 2122.0}},
+        "close": {"pv": {"total": 40241.0}, "grid": {"total": 2123.0}},
+    }
+    phase = {"n": 0}
+
+    def read_energy():
+        phase["n"] += 1
+        return readings["open"] if phase["n"] == 1 else readings["close"]
+
+    for offset in (30, 60, 90):
+        assert sampler.tick(
+            now=start + timedelta(seconds=offset),
+            force=True,
+            state_path=str(state),
+            read_plant=lambda: _plant(pv=0.0, grid=0.6),
+            read_soc=lambda: 50.0,
+            read_flex_chart=lambda: {},
+            read_energy=read_energy,
+        )
+    closed = sampler.finalize_closed_interval(
+        start, state_path=str(state), read_energy=read_energy, now=start + timedelta(minutes=15)
+    )
+    assert closed["pv_kw"] == pytest.approx(0.0)
+    assert closed["ist_power_source"]["pv"] == "mean"
+    assert closed["grid_kw"] == pytest.approx(0.6)
+    assert closed["grid_import_source"] == sampler.GRID_IMPORT_SOURCE_MEAN
+    assert closed["coarse_counters"] == ["pv", "grid"]
+
+
+def _close_slot(state: Path, start: datetime, open_pv: float, close_pv: float) -> dict:
+    phase = {"n": 0}
+
+    def read_energy():
+        phase["n"] += 1
+        return {"pv": {"total": open_pv if phase["n"] == 1 else close_pv}}
+
+    for offset in (30, 60, 90):
+        assert sampler.tick(
+            now=start + timedelta(seconds=offset),
+            force=True,
+            state_path=str(state),
+            read_plant=lambda: _plant(pv=0.3, grid=0.6),
+            read_soc=lambda: 50.0,
+            read_flex_chart=lambda: {},
+            read_energy=read_energy,
+        )
+    return sampler.finalize_closed_interval(
+        start, state_path=str(state), read_energy=read_energy, now=start + timedelta(minutes=15)
+    )
+
+
+def test_coarse_counter_is_kept_for_the_ehal_com_warning_until_it_counts_finely(tmp_path: Path):
+    """The user must learn that a counter is too coarse (EHAL-Com warning), and the
+    warning must go once the counter sends decimals again."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 11, 23, 17, 45, 0)
+    _close_slot(state, start, 40240.0, 40241.0)
+    seen = sampler.coarse_counter_channels(
+        state_path=str(state), now=start + timedelta(minutes=20)
+    )
+    assert seen == {"pv": "2026-11-23T18:00:00"}
+    # Older than a day: no warning any more.
+    assert sampler.coarse_counter_channels(
+        state_path=str(state), now=start + timedelta(days=2)
+    ) == {}
+    # Loxone now sends <v.3>: the next slot uses the counter and the warning goes.
+    later = start + timedelta(minutes=15)
+    closed = _close_slot(state, later, 40241.012, 40241.087)
+    assert closed["ist_power_source"]["pv"] == "counter"
+    assert sampler.coarse_counter_channels(
+        state_path=str(state), now=later + timedelta(minutes=20)
+    ) == {}
+
+
+def test_rescaled_grid_counter_keeps_the_import_mean(tmp_path: Path):
+    """A grid import counter that jumps by a factor (Loxone rescale) must not set the
+    capacity-charge import of the slot."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 11, 23, 22, 45, 0)
+    phase = {"n": 0}
+
+    def read_energy():
+        phase["n"] += 1
+        total = 2129.281 if phase["n"] == 1 else 21292.81
+        return {"grid": {"total": total, "total_neg": 594.318}}
+
+    for offset in (30, 60, 90):
+        assert sampler.tick(
+            now=start + timedelta(seconds=offset),
+            force=True,
+            state_path=str(state),
+            read_plant=lambda: _plant(pv=0.0, grid=0.6),
+            read_soc=lambda: 50.0,
+            read_flex_chart=lambda: {},
+            read_energy=read_energy,
+        )
+    closed = sampler.finalize_closed_interval(
+        start, state_path=str(state), read_energy=read_energy, now=start + timedelta(minutes=15)
+    )
+    assert closed["grid_kw"] == pytest.approx(0.6)
+    assert closed["grid_import_source"] == sampler.GRID_IMPORT_SOURCE_MEAN
+    assert closed["implausible_counters"] == ["grid"]
+
+
+def _close_judged_slot(
+    state: Path,
+    start: datetime,
+    open_r: dict,
+    close_r: dict,
+    *,
+    pv: float,
+    grid: float,
+    samples: int = 12,
+) -> dict:
+    """Twelve samples by default: enough for the mean to judge a counter."""
+    phase = {"n": 0}
+
+    def read_energy():
+        phase["n"] += 1
+        return open_r if phase["n"] == 1 else close_r
+
+    for offset in range(30, 30 + 30 * samples, 30):
+        assert sampler.tick(
+            now=start + timedelta(seconds=offset),
+            force=True,
+            state_path=str(state),
+            read_plant=lambda: _plant(pv=pv, grid=grid),
+            read_soc=lambda: 50.0,
+            read_flex_chart=lambda: {},
+            read_energy=read_energy,
+        )
+    return sampler.finalize_closed_interval(
+        start, state_path=str(state), read_energy=read_energy, now=start + timedelta(minutes=15)
+    )
+
+
+def test_mismatched_counter_is_kept_for_the_ehal_com_warning_until_it_matches(tmp_path: Path):
+    """The user must learn that a counter counts something else (production 2026-12-02:
+    inverter AC yield on ``sens_pv_energy``); the warning goes once it matches again."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 12, 2, 10, 30, 0)
+    closed = _close_judged_slot(
+        state, start, {"pv": {"total": 40288.99}}, {"pv": {"total": 40289.12}}, pv=1.8, grid=0.0
+    )
+    assert closed["ist_power_source"]["pv"] == "mean"
+    assert closed["pv_kw"] == pytest.approx(1.8)
+    seen = sampler.mismatched_counter_channels(
+        state_path=str(state), now=start + timedelta(minutes=20)
+    )
+    assert seen == {
+        "pv": {"seen": "2026-12-02T10:45:00", "counter_kw": 0.52, "mean_kw": 1.8}
+    }
+    assert sampler.mismatched_counter_channels(
+        state_path=str(state), now=start + timedelta(days=2)
+    ) == {}
+    # Loxone now counts the PV fields only: the counter is used and the warning goes.
+    later = start + timedelta(minutes=15)
+    closed = _close_judged_slot(
+        state, later, {"pv": {"total": 40289.12}}, {"pv": {"total": 40289.57}}, pv=1.8, grid=0.0
+    )
+    assert closed["ist_power_source"]["pv"] == "counter"
+    assert sampler.mismatched_counter_channels(
+        state_path=str(state), now=later + timedelta(minutes=20)
+    ) == {}
+
+
+def test_restart_slot_keeps_the_mismatch_warning(tmp_path: Path):
+    """Review of 7833ecb6: a slot with too few samples (restart) is not judged and keeps the
+    counter; that is no proof the counter matches, so the warning must stay."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 12, 2, 10, 30, 0)
+    _close_judged_slot(
+        state, start, {"pv": {"total": 40288.99}}, {"pv": {"total": 40289.12}}, pv=1.8, grid=0.0
+    )
+    later = start + timedelta(minutes=15)
+    closed = _close_judged_slot(
+        state,
+        later,
+        {"pv": {"total": 40289.12}},
+        {"pv": {"total": 40289.25}},
+        pv=1.8,
+        grid=0.0,
+        samples=3,
+    )
+    assert closed["ist_power_source"]["pv"] == "counter"
+    seen = sampler.mismatched_counter_channels(
+        state_path=str(state), now=later + timedelta(minutes=20)
+    )
+    assert set(seen) == {"pv"}
+
+
+def test_grid_counter_above_the_mean_is_not_judged(tmp_path: Path):
+    """The grid mean misses the minutes the cycle pauses the sampler (a 10 kW load there
+    is invisible to it); the grid counter is what catches that and must stay in use."""
+    state = tmp_path / "sampler.json"
+    start = datetime(2026, 12, 2, 11, 0, 0)
+    closed = _close_judged_slot(
+        state,
+        start,
+        {"grid": {"total": 2528.43, "total_neg": 594.757}},
+        {"grid": {"total": 2529.03, "total_neg": 594.757}},
+        pv=0.0,
+        grid=0.6,
+    )
+    assert closed["ist_power_source"]["grid"] == "counter"
+    assert closed["grid_kw"] == pytest.approx(2.4)
+    assert closed["grid_import_source"] == sampler.GRID_IMPORT_SOURCE_COUNTER
+    assert "mismatched_counters" not in closed

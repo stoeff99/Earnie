@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from data import external_prices as ext
-from data.edibert_slot_prices import pricing_reference, price_points
+from data.tared_slot_prices import pricing_reference, price_points
 
 _SLOT = timedelta(minutes=15)
 _CET = timezone(timedelta(hours=1))

@@ -30,15 +30,22 @@ class MilpHorizonModel:
     battery_params_by_id: dict[str, dict] | None = None
     p_pv_curtail: list | None = None
     import_cap_slack: list | None = None  # per slot; None without a limit there
+    import_cap_limits: list[float | None] | None = None  # kW per slot, same slots as the slack
     hp_store_slack: dict[str, list] | None = None  # SE heat pump band: (below, above) per book slot
     # Batteries that start outside their SoC limits: (lowest, highest) SoC in % of their plan.
     relaxed_soc_bounds_percent: dict[str, tuple[float, float]] | None = None
     # Energy [kWh] stored in all house batteries at the plan start (``plant_soc_view``).
     plant_start_energy_kwh: float | None = None
+    # Primary battery: energy lower bound per slot with the virtual reserve (Reserve P2).
+    reserve_floor_kwh: list[float] | None = None
+    reserve_start_kwh: float | None = None
     # Live: store plan per heat pump with a store (HeatControl P3 charge target).
     live_store_plans: dict[str, Any] | None = None
     # Live: (StoreLevelModel, StoreLevelVars) per heat pump with a store (HeatControl P4).
     live_store_levels: dict[str, tuple[Any, Any]] | None = None
+    # Live: (StoreLevelModel, StoreLevelVars, recovery slack vars) per thermal_rc consumer
+    # (pool water band; recovery slack only when the water starts below the band).
+    thermal_rc_levels: dict[str, tuple[Any, Any, list]] | None = None
 
 
 @dataclass

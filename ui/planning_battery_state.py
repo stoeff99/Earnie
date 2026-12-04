@@ -73,6 +73,7 @@ def new_battery_template(
         "battery_max_soc": float(source.get("battery_max_soc", 100.0)),
         "threshold_power": float(source.get("threshold_power", 0.05)),
         "standby_power_kw": float(source.get("standby_power_kw", 0.0) or 0.0),
+        "idle_drain_kw": float(source.get("idle_drain_kw", 0.0) or 0.0),
         "control": str(source.get("control") or "full").strip().lower() or "full",
         "regulates_on": str(source.get("regulates_on") or REGULATES_ON_GRID)
         .strip()
@@ -151,6 +152,7 @@ def _battery_seed_from_existing(existing: dict) -> dict:
         "max_soc": float(existing.get("battery_max_soc", 100.0)),
         "threshold_percent": float(existing.get("threshold_power", 0.05)) * 100.0,
         "standby_power": float(existing.get("standby_power_kw", 0.0) or 0.0),
+        "idle_drain": float(existing.get("idle_drain_kw", 0.0) or 0.0),
         "control": control,
         "regulates_on": regulates_on,
         "bat_type": str(existing.get("type") or "house").strip().lower() or "house",
@@ -180,6 +182,7 @@ def _battery_seed_defaults() -> dict:
         "max_soc": 100.0,
         "threshold_percent": 5.0,
         "standby_power": 0.0,
+        "idle_drain": 0.0,
         "control": DEFAULT_BATTERY_CONTROL,
         "regulates_on": REGULATES_ON_GRID,
         "bat_type": "house",
@@ -207,6 +210,7 @@ _BATTERY_DIRECT_WIDGETS = (
     ("planning_battery_max_soc", "max_soc"),
     ("planning_battery_threshold", "threshold_percent"),
     ("planning_battery_standby", "standby_power"),
+    ("planning_battery_idle_drain", "idle_drain"),
     ("planning_battery_limits_from_live", "limits_from_live"),
     ("planning_battery_grid_charge_before_sunrise", "grid_charge_before_sunrise"),
     ("planning_battery_buffer_soc", "buffer_soc"),
@@ -309,15 +313,24 @@ def _battery_widget_state_missing(session_scope: str) -> bool:
     return _scoped_key(session_scope, "planning_battery_label") not in st.session_state
 
 
-def _sync_battery_session(session_scope: str, existing: dict, *, file_stamp: str) -> None:
+NEW_BATTERY_DRAFT_KEY = "planning_battery::__new__"
+
+
+def _sync_battery_session(session_scope: str, existing: dict, *, file_stamp: str) -> bool:
+    """Reseed the widgets from ``existing`` when needed; True when this run reseeded."""
+    from ui.auto_persist import forget_new_draft_baseline
+
     scope_changed = st.session_state.get(_SESSION_SYNC_KEY) != session_scope
     file_changed = st.session_state.get(_SESSION_FILE_STAMP_KEY) != file_stamp
     widget_state_missing = _battery_widget_state_missing(session_scope)
     if scope_changed or file_changed or widget_state_missing:
         _clear_scoped_widget_keys(session_scope)
         _seed_battery_widget_state(session_scope, existing)
+        forget_new_draft_baseline(NEW_BATTERY_DRAFT_KEY)
         st.session_state[_SESSION_SYNC_KEY] = session_scope
         st.session_state[_SESSION_FILE_STAMP_KEY] = file_stamp
+        return True
+    return False
 
 
 def _apply_pending_battery_select() -> None:

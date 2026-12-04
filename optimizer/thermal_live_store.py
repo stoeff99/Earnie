@@ -2,15 +2,21 @@
 
 No MILP store-T SoC: physics stay outside the solver; callers get forced hours and
 scalar kWh bounds only.
+
+Import facade: the level model and the observability snapshots live in
+``thermal_live_level`` / ``thermal_live_observability`` and are re-exported here. The
+observability code looks its inputs up through this module; patch other moved names in the
+sibling that uses them (see ``.cursor/rules/import-facades.mdc``).
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
-from typing import Any
+from datetime import datetime
 
 from ehal.heat_fields import KIND_STORE_MAX
 from optimizer.thermal_coupled import (
+    HEAT_STORAGE_ABS_MAX_C,
     heat_storage_enabled,
     normalize_heat_storage,
 )
@@ -24,12 +30,8 @@ from optimizer.thermal_model import ThermalBand, capacity_kwh_per_k_from_volume,
 from optimizer.thermal_live_cop import (
     EFFICIENCY_JAZ_NO_SOURCE_VALUE,
     LiveEfficiency,
-    efficiency_observability,
     resolve_live_efficiency,
-    segment_cops,
-    segment_edges_c,
 )
-from optimizer.thermal_store_model import StoreLevelModel, StoreSegment
 from optimizer.thermal_live_solar import (  # noqa: F401  (re-exported)
     SOLAR_SOURCE_ARCHIVE_FALLBACK,
     SOLAR_SOURCE_FORECAST,
@@ -54,11 +56,25 @@ from optimizer.thermal_live_house import (  # noqa: F401  (re-exported)
     plan_live_house_horizon,
 )
 
-logger = logging.getLogger(__name__)
+from optimizer.thermal_live_level import (  # noqa: F401  (re-exported)
+    COLLECTOR_LOOKAHEAD_H,
+    TERMINAL_WINDOW_H,
+    _collector_charge_limits,
+    _live_store_segments,
+    _slot_hours,
+    hourly_electric_to_slot_energy_kwh,
+    live_store_level_model,
+    live_store_terminal_kwh,
+    map_forced_hours_to_slot_indices,
+)
+from optimizer.thermal_live_observability import (  # noqa: F401  (re-exported)
+    EQ_SOURCE_MEASURED,
+    EQ_SOURCE_SETPOINT_NO_VALUE,
+    build_heat_storage_observability,
+    collect_heat_storage_observability,
+)
 
-EQ_SOURCE_MEASURED = "measured"
-EQ_SOURCE_SETPOINT_NO_VALUE = "setpoint_no_value"
-"""Observability ``eq_source``: T_eq had no value, the store plan started at the setpoint."""
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -74,6 +90,8 @@ class LiveStorePlan:
     forced_hour_flags: list[bool]
     floor_electric_kwh: float
     opp_cap_electric_kwh: float
+    # Plan temperature at the start: the bottom sensor where it is measured (the controller
+    # switches on it), otherwise T_eq. ``store_temp_c`` and the level model use the same space.
     start_temp_c: float
     temp_low_c: float | None
     used_measured_eq: bool
@@ -104,6 +122,14 @@ class LiveStorePlan:
     efficiency: LiveEfficiency = field(default_factory=LiveEfficiency)
     # The store target signal (level 2) is mapped: Earnie doses the charge itself.
     target_mapped: bool = False
+    # T_eq − T_low at the start (K, ≥ 0), held over the horizon: plan temperature + this offset
+    # is T_eq (heat content, ``q_sim_kwh``). 0 without a measured T_low or T_eq.
+    stratification_k: float = 0.0
+
+    @property
+    def temp_eq_c(self) -> float:
+        """T_eq at the start (measured, or the setpoint when it has no value)."""
+        return float(self.start_temp_c) + float(self.stratification_k)
 
     @property
     def charge_max_c(self) -> float:
@@ -204,6 +230,16 @@ def resolve_heat_storage_readings(
     measured = fetch_heat_storage_temps(consumer, house_doc=house_doc)
     eq = measured.get("temp_eq_c")
     low = measured.get("temp_low_c")
+    if low is not None and not 0.0 <= float(low) <= HEAT_STORAGE_ABS_MAX_C:
+        # A broken bottom sensor must not shift the whole plan; visible per cycle.
+        logger.warning(
+            "Wärmespeicher '%s': T_low (sens_temperature_heat_storage_low) %.1f °C ist "
+            "unplausibel (0–%.0f °C) – Speicherplan rechnet ohne unteren Fühler mit T_eq.",
+            consumer.get("id") or "?",
+            float(low),
+            HEAT_STORAGE_ABS_MAX_C,
+        )
+        low = None
     used_eq = eq is not None
     if not used_eq:
         logger.warning(
@@ -218,20 +254,6 @@ def resolve_heat_storage_readings(
         used_measured_eq=used_eq,
         used_measured_low=low is not None,
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def plan_live_store_horizon(
@@ -259,11 +281,15 @@ def plan_live_store_horizon(
     boost_k: float = 0.0,
     store_max_c: float | None = None,
 ) -> LiveStorePlan:
-    """Bang-bang floor on T_eq plus optional T_low near-term force; opp headroom.
+    """Bang-bang floor on the bottom sensor plus T_low near-term force; opp headroom.
 
-    The floor simulates normal operation (charge ends at the setpoint). The opportunistic
-    headroom reaches setpoint + ``boost_k``: an Earnie charge (enable 1 / SG-Ready state 3)
-    ends there on levels 0 and 1 (HeatControl P2).
+    ``start_temp_c`` is the measured T_eq. The controller switches on the bottom sensor, so
+    with T_eq and T_low measured the whole plan (floor, headroom, level model, charge target)
+    runs on T_low: the start is T_low and the stratification ``T_eq − T_low`` is held over the
+    horizon; only the heat content (``q_sim_kwh``) adds it back. Without a measured T_low (or
+    T_eq) the plan runs on T_eq. The floor simulates normal operation (charge ends at the
+    setpoint). The opportunistic headroom reaches setpoint + ``boost_k``: an Earnie charge
+    (enable 1 / SG-Ready state 3) ends there on levels 0 and 1 (HeatControl P2).
     """
     horizon = len(ambient_forecast_c)
     if horizon < 1:
@@ -283,8 +309,12 @@ def plan_live_store_horizon(
         start_house_temp_c=start_house_temp_c,
         max_heat=wp_kw * jaz_f,
     )
+    stratification_k = 0.0
+    if used_measured_eq and temp_low_c is not None:
+        stratification_k = max(0.0, float(start_temp_c) - float(temp_low_c))
+    plan_start_c = float(start_temp_c) - stratification_k
     forced, electric_by_hour, floor_electric, store_temps, draw_kw = _simulate_store_floor_hours(
-        start_temp_c=start_temp_c,
+        start_temp_c=plan_start_c,
         ambient_forecast_c=ambient_forecast_c,
         solar=solar,
         band=band,
@@ -309,16 +339,16 @@ def plan_live_store_horizon(
     charge_max = band.setpoint_c + float(boost_k)
     if store_max_c is not None:
         charge_max = max(band.setpoint_c, min(charge_max, float(store_max_c)))
-    fill_thermal = max(0.0, (charge_max - float(start_temp_c)) * capacity_kwh_per_k)
+    fill_thermal = max(0.0, (charge_max - plan_start_c) * capacity_kwh_per_k)
     opp_cap = max(0.0, fill_thermal / jaz_f - floor_electric)
     q_sim = [
-        heat_content_kwh(temp_c, capacity_kwh_per_k) for temp_c in store_temps
+        heat_content_kwh(temp_c + stratification_k, capacity_kwh_per_k) for temp_c in store_temps
     ]
     return LiveStorePlan(
         forced_hour_flags=forced,
         floor_electric_kwh=round(floor_electric, 3),
         opp_cap_electric_kwh=round(opp_cap, 3),
-        start_temp_c=round(float(start_temp_c), 3),
+        start_temp_c=round(plan_start_c, 3),
         temp_low_c=None if temp_low_c is None else round(float(temp_low_c), 3),
         used_measured_eq=bool(used_measured_eq),
         used_measured_low=bool(used_measured_low) or low_forced,
@@ -334,15 +364,8 @@ def plan_live_store_horizon(
         ambient_c=[float(v) for v in ambient_forecast_c],
         draw_kw_by_hour=draw_kw,
         collector_kw_by_hour=[float(v) for v in solar[:horizon]],
+        stratification_k=round(stratification_k, 3),
     )
-
-
-
-
-
-
-
-
 
 
 def plan_live_store_for_thermal_consumer(
@@ -353,12 +376,20 @@ def plan_live_store_for_thermal_consumer(
     solar_forecast_kw: list[float] | None = None,
     house_doc: dict | None = None,
     baseload_kw_by_hour: list[float] | None = None,
+    start: datetime | None = None,
 ) -> LiveStorePlan | None:
     """Build Live store plan from a thermal_annual house consumer; None if no store.
 
     House gains (SUSI P2): Grundlast from ``baseload_kw_by_hour`` (matrix forecast) or, without
     it, the flat Grundlast of the year model; windows from the forecast.
+
+    ``start``: first hour of the horizon (the matrix's slot 0). Without it the planning clock at
+    read time, which can be an hour later than the matrix when the plan is built after an hour
+    boundary (and then the replay asks for hours the cycle did not record).
     """
+    from runtime_store.planning_clock import planning_now
+
+    start_dt = start or planning_now()
     from house_config.heat_source import consumer_heat_source, heat_source_efficiency
 
     thermal = consumer.get("thermal") or consumer
@@ -372,7 +403,7 @@ def plan_live_store_for_thermal_consumer(
     solar_source = "provided"
     if resolved_solar is None:
         resolved_solar, solar_source = resolve_live_collector_solar_kw(
-            thermal, house_profile, len(ambient_forecast_c)
+            thermal, house_profile, len(ambient_forecast_c), start=start_dt
         )
     from integrations.ehal_live import fetch_heat_feedback
 
@@ -397,7 +428,6 @@ def plan_live_store_for_thermal_consumer(
     if living > 0.0:
         from optimizer.thermal_live_gains import live_gain_kw_by_hour
         from optimizer.thermal_parameters import house_thermal_parameters
-        from runtime_store.planning_clock import planning_now
 
         house_h = house_thermal_parameters(
             _thermal_with_nominal(thermal, consumer), house_profile=house_profile
@@ -405,7 +435,7 @@ def plan_live_store_for_thermal_consumer(
         gains, _gain_source = live_gain_kw_by_hour(
             consumer,
             house_profile,
-            start=planning_now(),
+            start=start_dt,
             horizon=len(ambient_forecast_c),
             baseload_kw_by_hour=baseload_kw_by_hour,
         )
@@ -444,8 +474,6 @@ def plan_live_store_for_thermal_consumer(
     )
 
 
-
-
 def live_store_plan_for_matrix(
     source: dict,
     house_profile: dict,
@@ -474,22 +502,24 @@ def live_store_plan_for_matrix(
     from optimizer.thermal_live_gains import matrix_hourly_kw
 
     baseload = matrix_hourly_kw(matrix, "expected_p_act", horizon_h)
+    start = matrix_slot_datetime(matrix, 0)
     return cycle_memo(
-        key, lambda: _build_live_store_plan(source, house_profile, horizon_h, baseload)
+        key, lambda: _build_live_store_plan(source, house_profile, horizon_h, baseload, start)
     )
 
 
 def _read_live_outdoor_temp_c(house_doc: dict | None) -> float | None:
     """Live outdoor temperature (plant ``sens_temperature_outside``); None when unmapped/empty.
 
-    The binding sits in the house document's plant block: without a document from the caller
-    the active one is loaded (only reached when the Open-Meteo forecast failed).
+    Without ``house_doc`` the configured house profile provides the binding: the plant
+    binding lives there, and an empty document would never resolve an address.
     """
-    from house_config.profiles_store import load_default_house_profiles_doc
     from integrations.ehal_live import read_optional_temp_c
     from settings.ehal_marker_resolve import marker_sens_temperature_outside
 
     if house_doc is None:
+        from house_config.profiles_store import load_default_house_profiles_doc
+
         house_doc = load_default_house_profiles_doc()
     return read_optional_temp_c(marker_sens_temperature_outside(house_doc=house_doc))
 
@@ -513,6 +543,7 @@ def _build_live_store_plan(
     house_profile: dict,
     horizon_h: int,
     baseload_kw_by_hour: list[float],
+    start: datetime,
 ) -> LiveStorePlan | None:
     return plan_live_store_for_thermal_consumer(
         source,
@@ -520,162 +551,8 @@ def _build_live_store_plan(
         ambient_forecast_c=_live_ambient_forecast(horizon_h),
         house_doc=None,
         baseload_kw_by_hour=baseload_kw_by_hour,
+        start=start,
     )
-
-
-def hourly_electric_to_slot_energy_kwh(
-    matrix: list, electric_by_hour: list[float]
-) -> list[float]:
-    """WP electric kWh per matrix slot from hourly electric (wall-clock hour from horizon start)."""
-    from optimizer.charging_context import matrix_slot_datetime
-    from optimizer.slot_duration import energy_kwh_from_kw
-
-    if not matrix:
-        return []
-    start = matrix_slot_datetime(matrix, 0)
-    energies: list[float] = []
-    for index in range(len(matrix)):
-        hour_offset = int((matrix_slot_datetime(matrix, index) - start).total_seconds() // 3600)
-        if 0 <= hour_offset < len(electric_by_hour):
-            # electric_by_hour is kWh per hour == mean kW over that hour.
-            energies.append(float(energy_kwh_from_kw([electric_by_hour[hour_offset]])))
-        else:
-            energies.append(0.0)
-    return energies
-
-
-TERMINAL_WINDOW_H = 24.0
-"""The terminal level is the mean level of normal operation over the last day of the book, so it
-does not depend on where in a charge cycle the simulation happens to end (design § 8.6 D2)."""
-
-
-def _slot_hours(matrix: list, n_hours: int) -> list[int]:
-    """Wall-clock hour of the plan for every matrix slot (offset from the start's full hour).
-
-    Plan hour 0 is the full hour of the first slot, as for the baseload and gains
-    (``matrix_hourly_kw``). The plan has ``floor(slots × Δt)`` hours
-    (``thermal_horizon_hours_from_slots``), and the recorded forecasts of the regression cases have
-    exactly as many. A matrix that starts inside an hour (Live at :15/:30/:45) and ends with a
-    partial hour spans up to two wall-clock hours more; those slots use the last hour of the
-    plan. This is the only hold, a slot further out fails loud.
-    """
-    from optimizer.charging_context import matrix_slot_datetime
-
-    if n_hours < 1:
-        raise ValueError("Speicherplan ohne Stunden.")
-    start = matrix_slot_datetime(matrix, 0)
-    hours: list[int] = []
-    for index in range(len(matrix)):
-        hour = int((matrix_slot_datetime(matrix, index) - start).total_seconds() // 3600)
-        if n_hours <= hour <= n_hours + 1:
-            hour = n_hours - 1  # partial first and last hour of the matrix
-        if not 0 <= hour < n_hours:
-            raise ValueError(
-                f"Speicherplan reicht nur {n_hours} h, Matrix-Slot {index} liegt in Stunde {hour}."
-            )
-        hours.append(hour)
-    return hours
-
-
-def live_store_level_model(matrix: list, plan: LiveStorePlan, dt_h: float) -> StoreLevelModel:
-    """Store level of the Live MILP (HeatControl P4): kWh above the band minimum.
-
-    Capacity up to ``charge_max_c``; start from the measured ``T_eq``; drain = net draw plus the
-    loss at the band minimum; collector surplus may be spilled; leak ``Δt · H / C``.
-    """
-    if plan.capacity_kwh_per_k <= 0 or plan.jaz <= 0:
-        raise ValueError("Speicherplan ohne Kapazität oder Wirkungsgrad: kein Speicherstand möglich.")
-    if dt_h <= 0:
-        raise ValueError("dt_h must be > 0")
-    c = float(plan.capacity_kwh_per_k)
-    t_min = float(plan.band.min_c)
-    draw = plan.hourly_draw_at_min_kw()
-    hours = _slot_hours(matrix, len(draw))
-    capacity = c * (plan.charge_max_c - t_min)
-    drain = [draw[hour] * dt_h for hour in hours]
-    return StoreLevelModel(
-        capacity_kwh=capacity,
-        start_kwh=c * (float(plan.start_temp_c) - t_min),
-        efficiency=float(plan.jaz),
-        drain_kwh=drain,
-        leak_per_slot=dt_h * float(plan.heat_loss_kw_per_k) / c,
-        leak_ref_kwh=0.0,
-        spill_max_kwh=[max(0.0, -float(plan.draw_kw_by_hour[hour])) * dt_h for hour in hours],
-        segments=_live_store_segments(plan, hours, capacity),
-        charge_limit_kwh=_collector_charge_limits(plan, drain, dt_h, capacity),
-    )
-
-
-COLLECTOR_LOOKAHEAD_H = 24.0
-"""The generator leaves the room above the setpoint free for the collector surplus forecast for
-this time ahead (design § 4: no boost ahead of forecast collector heat)."""
-
-
-def _live_store_segments(
-    plan: LiveStorePlan, hours: list[int], capacity_kwh: float
-) -> tuple[StoreSegment, ...]:
-    """Sink segments of the band with their COP per slot (HeatControl P5); none with the JAZ."""
-    if not plan.efficiency.by_temperature or capacity_kwh <= 0:
-        return ()
-    c = float(plan.capacity_kwh_per_k)
-    edges = segment_edges_c(float(plan.band.min_c), float(plan.band.setpoint_c), plan.charge_max_c)
-    held = plan.efficiency.source_temp_c
-    source = [float(plan.ambient_c[hour]) if held is None else float(held) for hour in hours]
-    cops = segment_cops(plan.efficiency, edges, source)
-    return tuple(
-        StoreSegment(capacity_kwh=c * (edges[index + 1] - edges[index]), cop=cops[index])
-        for index in range(len(edges) - 1)
-    )
-
-
-def _collector_charge_limits(
-    plan: LiveStorePlan, drain_kwh: list[float], dt_h: float, capacity_kwh: float
-) -> list[float]:
-    """Level per slot up to which the generator may charge: the capacity minus the room the
-    collector surplus of the following ``COLLECTOR_LOOKAHEAD_H`` needs, never below the setpoint.
-
-    The surplus is the collector heat the draw does not use up. From a slot on, the net heat
-    into the store (``−drain``) adds up slot by slot; the largest sum is the room that must be
-    free at the end of the slot so that the store takes it all. Collector heat that the house
-    draws before or while it arrives needs no room: a charge that is used up before the
-    collector heat comes stays allowed.
-
-    Empty without a band above the setpoint, without forecast collector heat, or when no slot
-    gets a limit below the capacity.
-    """
-    normal = float(plan.capacity_kwh_per_k) * (float(plan.band.setpoint_c) - float(plan.band.min_c))
-    collector = plan.collector_kw_by_hour
-    if capacity_kwh <= normal + 1e-9 or not any(kw > 1e-9 for kw in collector):
-        return []
-    if len(collector) < len(plan.draw_kw_by_hour):
-        raise ValueError("Speicherplan: Kollektorprognose kürzer als die Wärmeentnahme.")
-    window = int(round(COLLECTOR_LOOKAHEAD_H / dt_h))
-    limits: list[float] = []
-    for slot in range(len(drain_kwh)):
-        surplus = room = 0.0
-        for drain in drain_kwh[slot + 1 : slot + 1 + window]:
-            surplus -= drain
-            room = max(room, surplus)
-        limits.append(max(normal, capacity_kwh - room))
-    if not any(limit < capacity_kwh - 1e-9 for limit in limits):
-        return []
-    return limits
-
-
-def live_store_terminal_kwh(matrix: list, plan: LiveStorePlan, last_slot: int, dt_h: float) -> float:
-    """Mean level of normal operation over the last ``TERMINAL_WINDOW_H`` up to ``last_slot``."""
-    if not plan.store_temp_c:
-        raise ValueError("Speicherplan ohne Temperaturverlauf: kein Endstand möglich.")
-    c = float(plan.capacity_kwh_per_k)
-    t_min = float(plan.band.min_c)
-    cap = c * (plan.charge_max_c - t_min)
-    hours = _slot_hours(matrix, len(plan.store_temp_c))
-    first = max(0, last_slot + 1 - int(round(TERMINAL_WINDOW_H / dt_h)))
-    levels = [
-        min(cap, max(0.0, c * (float(plan.store_temp_c[hours[slot]]) - t_min)))
-        for slot in range(first, last_slot + 1)
-    ]
-    return sum(levels) / len(levels)
 
 
 def live_house_plan_for_matrix(
@@ -727,146 +604,7 @@ def _build_live_house_plan(
         source,
         house_profile=house_profile,
         ambient_forecast_c=_live_ambient_forecast(horizon_h),
+        start=start,
         gain_kw_by_hour=gains,
         gain_source=source_label,
     )
-
-
-
-
-
-
-def map_forced_hours_to_slot_indices(
-    matrix: list,
-    forced_hour_flags: list[bool],
-    *,
-    eligible_indices: list[int] | None = None,
-) -> list[int]:
-    """Map hour flags onto matrix QH indices (wall-clock hour match from horizon start)."""
-    from optimizer.charging_context import matrix_slot_datetime
-
-    if not matrix or not forced_hour_flags:
-        return []
-    eligible = set(eligible_indices) if eligible_indices is not None else None
-    start = matrix_slot_datetime(matrix, 0)
-    forced_slots: list[int] = []
-    for index, _row in enumerate(matrix):
-        if eligible is not None and index not in eligible:
-            continue
-        slot_dt = matrix_slot_datetime(matrix, index)
-        hour_offset = int((slot_dt - start).total_seconds() // 3600)
-        if hour_offset < 0 or hour_offset >= len(forced_hour_flags):
-            continue
-        if forced_hour_flags[hour_offset]:
-            forced_slots.append(index)
-    return forced_slots
-
-
-def build_heat_storage_observability(
-    consumer: dict,
-    *,
-    house_profile: dict,
-    ambient_forecast_c: list[float],
-    house_doc: dict | None = None,
-    solar_forecast_kw: list[float] | None = None,
-) -> dict[str, Any] | None:
-    """Snapshot for optimization_history: T_eq/T_low + Q_meas/Q_sim."""
-    plan = plan_live_store_for_thermal_consumer(
-        consumer,
-        house_profile=house_profile,
-        ambient_forecast_c=ambient_forecast_c,
-        solar_forecast_kw=solar_forecast_kw,
-        house_doc=house_doc,
-    )
-    if plan is None:
-        return None
-    thermal = consumer.get("thermal") or consumer
-    storage = normalize_heat_storage(thermal.get("heat_storage"))
-    if storage is None:
-        return None
-    capacity = capacity_kwh_per_k_from_volume(storage["volume_liters"])
-    q_meas = heat_content_kwh(plan.start_temp_c, capacity)
-    q_sim = (
-        float(plan.q_sim_kwh[0])
-        if plan.q_sim_kwh
-        else heat_content_kwh(plan.start_temp_c, capacity)
-    )
-    return {
-        "consumer_id": consumer.get("id"),
-        "kind": "heat_storage",
-        "readings_c": {
-            "temp_eq": plan.start_temp_c,
-            "temp_low": plan.temp_low_c,
-            "setpoint": plan.band.setpoint_c,
-            "tolerance": plan.band.tolerance_c,
-            "band_min": plan.band.min_c,
-            "band_max": plan.band.max_c,
-            # HeatControl P2: an Earnie charge ends at setpoint + boost.
-            "boost": plan.boost_k,
-            "charge_max": plan.charge_max_c,
-        },
-        # "backend": Live planned with the band the backend reports, not the configured one.
-        "band_source": plan.band_source,
-        "feedback": dict(plan.feedback),
-        # HeatControl P5: JAZ or COP curve, and where the source temperature comes from.
-        "efficiency": efficiency_observability(plan.efficiency, plan.jaz),
-        "heat_content_kwh": {
-            "q_meas": round(q_meas, 3),
-            "q_sim": round(q_sim, 3),
-        },
-        "model": {
-            "capacity_kwh_per_k": round(capacity, 4),
-            "volume_liters": float(storage["volume_liters"]),
-            "heat_loss_kw_per_k": float(storage["heat_loss_kw_per_k"]),
-        },
-        "used_measured_eq": plan.used_measured_eq,
-        # Start of the store plan: the measured T_eq, or the setpoint when T_eq has no value.
-        "eq_source": EQ_SOURCE_MEASURED if plan.used_measured_eq else EQ_SOURCE_SETPOINT_NO_VALUE,
-        "used_measured_low": plan.used_measured_low,
-        "collector_solar_source": plan.solar_source,
-        "horizon_q_sim_kwh": [round(v, 3) for v in plan.q_sim_kwh],
-    }
-
-
-def collect_heat_storage_observability(
-    consumers: list[dict],
-    *,
-    house_profile: dict,
-    horizon: int = 24,
-    house_doc: dict | None = None,
-) -> list[dict[str, Any]]:
-    """Observability for thermal_annual consumers with active heat_storage."""
-    results: list[dict[str, Any]] = []
-    ambient_forecast: list[float] | None = None
-    for consumer in consumers:
-        if not isinstance(consumer, dict):
-            continue
-        if consumer.get("type") != "thermal_annual":
-            continue
-        thermal = consumer.get("thermal") or consumer
-        if not heat_storage_enabled(thermal.get("heat_storage")):
-            continue
-        cid = consumer.get("id") or "?"
-        try:
-            # Only with a store; a missing outdoor temperature is this item's error.
-            if ambient_forecast is None:
-                ambient_forecast = _live_ambient_forecast(
-                    max(1, int(horizon)), house_doc=house_doc
-                )
-            item = build_heat_storage_observability(
-                consumer,
-                house_profile=house_profile,
-                ambient_forecast_c=ambient_forecast,
-                house_doc=house_doc,
-            )
-            if item is not None:
-                results.append(item)
-        except Exception as exc:
-            results.append(
-                {
-                    "consumer_id": cid,
-                    "kind": "heat_storage",
-                    "error": str(exc),
-                }
-            )
-    return results

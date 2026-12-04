@@ -54,7 +54,7 @@ def test_inactive_ids_come_from_consumer_catalog_entries(monkeypatch):
         _entry("consumer", "heatpump.waermepumpe.set_enable", direction="write"),
         _entry("plant", "sens_power_consumers"),
     ]
-    monkeypatch.setattr(signal_catalog, "iter_catalog_entries", lambda _h, _c: entries)
+    monkeypatch.setattr(signal_catalog, "iter_catalog_entries", lambda _h, _c, **_kw: entries)
     monkeypatch.setattr("ui.house_config_io.load_house_profiles", dict)
     monkeypatch.setattr("ui.house_config_io._load_components_document", dict)
     assert style.inactive_consumer_read_ids() == frozenset({_POWER})

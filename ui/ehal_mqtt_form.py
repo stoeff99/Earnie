@@ -140,9 +140,12 @@ def _render_pv_solcast_status(mapping: list[dict[str, Any]], known: list[str]) -
 def mapping_signal_options() -> list[str]:
     """EHAL read signals of the configured components (Signalliste), for the topic map."""
     from ehal.signal_catalog import iter_catalog_entries
+    from runtime_store.ehal_setup import active_ehal_backend
     from ui.house_config_io import _load_components_document, load_house_profiles
 
-    entries = iter_catalog_entries(load_house_profiles(), _load_components_document())
+    entries = iter_catalog_entries(
+        load_house_profiles(), _load_components_document(), backend=active_ehal_backend()
+    )
     return sorted({entry.ehal_id for entry in entries if entry.direction == "read"})
 
 

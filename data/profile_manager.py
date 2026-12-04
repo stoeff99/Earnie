@@ -51,6 +51,7 @@ def _cons_data_to_profile_dataframe(cons_df: pd.DataFrame) -> pd.DataFrame:
     df = pd.DataFrame(index=cons_df.index)
     df["Total"] = cons_df["total_kw"]
     df["BaseLoad"] = cons_df["baseload_kw"]
+    df["Measured"] = cons_df["source"] != cons_data_store.SOURCE_SYNTHETIC
     consumer_ids = expected_cons_data_consumer_ids()
     labels = consumer_labels_for_ids(consumer_ids)
     for consumer_id in consumer_ids:
@@ -74,6 +75,50 @@ def load_cons_data_pv_series() -> pd.Series:
     if cons_df.empty:
         return pd.Series(dtype=float)
     return cons_df["pv_kw"]
+
+
+_PROFILE_SLOT = ["Month", "Weekday", "Hour"]
+
+
+def _prefer_measured_hours(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop synthetic hours of every month/weekday/hour slot that has measured hours.
+
+    Measured data describe the house as it is; synthetic rows only fill slots without
+    measurements. Averaging both let a regenerated synthetic baseline pull the live
+    profile away from the measured load.
+    """
+    measured = df["Measured"].astype(bool)
+    slot_has_measured = measured.groupby([df[col] for col in _PROFILE_SLOT]).transform("any")
+    return df[measured | ~slot_has_measured]
+
+
+def _peel_fixed_consumers_from_measured(df: pd.DataFrame) -> pd.DataFrame:
+    """Take the live plan's fixed consumers out of the measured base load.
+
+    Only the controllable consumers have their own meter; known fixed consumers (cooking,
+    TV, ...) stay inside the measured base load. The live plan adds them again from the
+    house profile (``_apply_house_profile_baseload_overlay``), so the profile subtracts the
+    same modeled kW here. Synthetic rows hold no fixed load and stay as they are.
+    """
+    measured = df["Measured"].astype(bool)
+    profile = config.get_resolved_runtime_settings().get("_house_profile")
+    if not profile or not measured.any():
+        return df
+    from house_config.planning_flex_bridge import fixed_generic_hourly_overlay
+
+    slots = list(df.index[measured].to_pydatetime())
+    fixed_kw = fixed_generic_hourly_overlay(profile, slots, meter_residual_mode=False)
+    peeled = df.loc[measured, "BaseLoad"] - pd.Series(fixed_kw, index=df.index[measured])
+    below_zero = int((peeled < 0).sum())
+    if below_zero:
+        logger.warning(
+            "Verbrauchsprofile: in %d gemessenen Stunden liegt die Grundlast unter den festen "
+            "Verbrauchern des Hausprofils; diese Stunden zählen mit 0 kW Grundlast.",
+            below_zero,
+        )
+    df = df.copy()
+    df.loc[measured, "BaseLoad"] = peeled.clip(lower=0.0)
+    return df
 
 
 def _load_profile_source_dataframe() -> pd.DataFrame | None:
@@ -134,19 +179,22 @@ def generate_consumption_profile() -> None:
         df['Weekday'] = df.index.weekday
         df['Hour'] = df.index.hour
 
-        profile = df.groupby(['Month', 'Weekday', 'Hour'])['BaseLoad'].mean().reset_index()
+        df = _prefer_measured_hours(df)
+        df = _peel_fixed_consumers_from_measured(df)
+
+        profile = df.groupby(_PROFILE_SLOT)['BaseLoad'].mean().reset_index()
         profile.rename(columns={'BaseLoad': 'Consumption'}, inplace=True)
         profile['Consumption'] = profile['Consumption'].round(3)
         profile.to_csv(consumption_profiles_file(), index=False, sep=';')
 
-        total_profile = df.groupby(['Month', 'Weekday', 'Hour'])['Total'].mean().reset_index()
+        total_profile = df.groupby(_PROFILE_SLOT)['Total'].mean().reset_index()
         total_profile.rename(columns={'Total': 'Consumption'}, inplace=True)
         total_profile['Consumption'] = total_profile['Consumption'].round(3)
         total_profile.to_csv(total_consumption_profiles_file(), index=False, sep=';')
 
         label_cols, rename_to_csv = _flex_profile_export_spec(df)
         if label_cols:
-            flex_profile = df.groupby(["Month", "Weekday", "Hour"])[
+            flex_profile = df.groupby(_PROFILE_SLOT)[
                 label_cols
             ].mean().reset_index()
             flex_profile.rename(columns=rename_to_csv, inplace=True)

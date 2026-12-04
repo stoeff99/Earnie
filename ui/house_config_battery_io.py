@@ -85,30 +85,63 @@ def _strip_attached_from_other_powerstations(
         _ent()._save_components_document(data)
 
 
+NO_LIVE_PROFILE_FOR_POWERSTATION = (
+    "Angeschlossene Verbraucher der Powerstation nicht übernommen: Es gibt kein "
+    "Live-Szenario mit gültigem Hausprofil. Die Zuordnung gilt für das Hausprofil des "
+    "Live-Szenarios — zuerst das Live-Szenario mit einem Hausprofil anlegen."
+)
+
+
+def _profiles_of(doc: dict) -> list[dict]:
+    raw_profiles = doc.get("profiles") or {}
+    if isinstance(raw_profiles, dict):
+        return [p for p in raw_profiles.values() if isinstance(p, dict)]
+    if isinstance(raw_profiles, list):
+        return [p for p in raw_profiles if isinstance(p, dict)]
+    return []
+
+
+def live_profile_id_for_powerstation_links() -> str:
+    """Live house profile id; ``ValueError`` (German) when none resolves."""
+    from ui import house_config_io as _io
+
+    live_id = _ent().resolve_live_profile_id(_io.load_house_profiles())
+    if not live_id:
+        raise ValueError(NO_LIVE_PROFILE_FOR_POWERSTATION)
+    return live_id
+
+
 def sync_consumers_from_powerstation_attached(
     powerstation_id: str,
     attached_ids: list[str],
+    *,
+    old_id: str = "",
+    links_changed: bool = True,
 ) -> None:
-    """Battery-form authoritative: push attached list → house-profile consumers."""
+    """Battery-form authoritative: push the attached list into the live profile's consumers.
+
+    The links belong to the live house profile (the runtime reads them against its
+    consumers); other profiles keep their own reserve links. On a rename
+    (``old_id``) their links to the old id move to the new one. A link change
+    (``links_changed``) needs the live profile (``ValueError`` otherwise); a pure
+    rename works without one.
+    """
     from house_config.powerstation import MODE_ADVICE, MODE_RESERVE
     from ui import house_config_io as _io
 
     ps_id = str(powerstation_id or "").strip()
     if not ps_id:
         return
+    previous = str(old_id or "").strip()
     wanted = {str(cid).strip() for cid in attached_ids if str(cid or "").strip()}
     doc = _io.load_house_profiles()
-    raw_profiles = doc.get("profiles") or {}
-    if isinstance(raw_profiles, dict):
-        profiles = list(raw_profiles.values())
-    elif isinstance(raw_profiles, list):
-        profiles = list(raw_profiles)
-    else:
-        profiles = []
+    live_id = _ent().resolve_live_profile_id(doc)
+    if not live_id and links_changed:
+        raise ValueError(NO_LIVE_PROFILE_FOR_POWERSTATION)
+    # No live profile on a pure rename: only the other-profile rewrite below applies.
     changed = False
-    for profile in profiles:
-        if not isinstance(profile, dict):
-            continue
+    for profile in _profiles_of(doc):
+        is_live = str(profile.get("id") or "").strip() == live_id
         for consumer in profile.get("consumers") or []:
             if not isinstance(consumer, dict):
                 continue
@@ -118,6 +151,12 @@ def sync_consumers_from_powerstation_attached(
             rec_raw = consumer.get("appliance_recommendation")
             rec = dict(rec_raw) if isinstance(rec_raw, dict) else {}
             current_ps = str(rec.get("powerstation_id") or "").strip()
+            if not is_live:
+                if previous and previous != ps_id and current_ps == previous:
+                    rec["powerstation_id"] = ps_id
+                    consumer["appliance_recommendation"] = rec
+                    changed = True
+                continue
             if cid in wanted:
                 if (
                     str(rec.get("mode") or "").strip().lower() != MODE_RESERVE
@@ -127,7 +166,7 @@ def sync_consumers_from_powerstation_attached(
                     rec["powerstation_id"] = ps_id
                     consumer["appliance_recommendation"] = rec
                     changed = True
-            elif current_ps == ps_id:
+            elif current_ps in {ps_id, previous} - {""}:
                 rec["mode"] = MODE_ADVICE
                 rec.pop("powerstation_id", None)
                 consumer["appliance_recommendation"] = rec
@@ -164,28 +203,36 @@ def _scrub_battery_ids_from_scenarios(target: str) -> bool:
 
 
 def _rewrite_shadow_battery_overlay(old_id: str, new_id: str) -> None:
-    try:
-        from runtime_store.shadow.hooks import read_overlay, write_overlay
-        from runtime_store.shadow.mode import is_shadow_config_readonly
+    """Move the shadow overlay bindings of a renamed battery to its new id.
 
-        if not is_shadow_config_readonly():
-            return
-        overlay = read_overlay()
-        by_bat = overlay.get("battery_bindings")
-        if not isinstance(by_bat, dict) or old_id not in by_bat:
-            return
-        from house_config.entity_id_lock import rewrite_ess_bindings_slug
+    A failed write is reported (``ValueError`` for the form), never swallowed: the
+    bindings would stay under the old id and the battery's signals would go unread.
+    """
+    from runtime_store.shadow.hooks import read_overlay, write_overlay
+    from runtime_store.shadow.mode import is_shadow_config_readonly
 
-        raw = by_bat.pop(old_id)
-        by_bat[new_id] = rewrite_ess_bindings_slug(
-            raw if isinstance(raw, dict) else {},
-            old_id=old_id,
-            new_id=new_id,
-        )
-        overlay["battery_bindings"] = by_bat
-        write_overlay(overlay)
-    except Exception:
+    if not is_shadow_config_readonly():
         return
+    overlay = read_overlay()
+    by_bat = overlay.get("battery_bindings")
+    if not isinstance(by_bat, dict) or old_id not in by_bat:
+        return
+    from house_config.entity_id_lock import rewrite_ess_bindings_slug
+
+    raw = by_bat.pop(old_id)
+    by_bat[new_id] = rewrite_ess_bindings_slug(
+        raw if isinstance(raw, dict) else {},
+        old_id=old_id,
+        new_id=new_id,
+    )
+    overlay["battery_bindings"] = by_bat
+    try:
+        write_overlay(overlay)
+    except OSError as exc:
+        raise ValueError(
+            f"Shadow-Overlay: Bindungen der Batterie '{old_id}' konnten nicht auf "
+            f"'{new_id}' umgeschrieben werden: {exc}"
+        ) from exc
 
 
 def _resolve_battery_bindings_src(
@@ -237,6 +284,8 @@ def _battery_spec_from_raw(raw_spec: dict, *, entity_id: str, label: str) -> dic
         "grid_charge_before_sunrise": bool(raw_spec.get("grid_charge_before_sunrise", False)),
         "battery_buffer_soc": float(raw_spec.get("battery_buffer_soc", 0.0) or 0.0),
     }
+    if raw_spec.get("idle_drain_kw") is not None:
+        spec["idle_drain_kw"] = float(raw_spec["idle_drain_kw"])
     # Virtual PS may omit electrical fields; inheritance fills them before normalize.
     for key, sources in _BATTERY_FLOAT_SOURCES:
         raw_val = None
@@ -279,6 +328,7 @@ def _merge_existing_battery_fields(
     existing_wear = None
     existing_control = None
     existing_regulates_on = None
+    existing_idle_drain = None
     existing_type_fields: dict = {}
     if lookup_id:
         for item in batteries:
@@ -286,6 +336,7 @@ def _merge_existing_battery_fields(
                 existing_wear = item.get("battery_wear")
                 existing_control = item.get("control")
                 existing_regulates_on = item.get("regulates_on")
+                existing_idle_drain = item.get("idle_drain_kw")
                 for key in _EXISTING_TYPE_FIELD_KEYS:
                     if key in item:
                         existing_type_fields[key] = item[key]
@@ -302,6 +353,9 @@ def _merge_existing_battery_fields(
         spec["regulates_on"] = existing_regulates_on
     for key, value in existing_type_fields.items():
         spec.setdefault(key, value)
+    # A caller without the field (auto-persist of other fields) keeps the stored drain.
+    if "idle_drain_kw" not in spec and existing_idle_drain is not None:
+        spec["idle_drain_kw"] = float(existing_idle_drain)
     if raw_spec.get("battery_wear") is not None:
         spec["battery_wear"] = raw_spec["battery_wear"]
     elif existing_wear is not None:
@@ -434,6 +488,9 @@ def _battery_save_spec(
     }
     if normalized.get("regulates_on") is not None:
         save_spec["regulates_on"] = normalized["regulates_on"]
+    # Reserve P4: optional DC self-drain; absent and 0 mean the same, so 0 is not written.
+    if float(normalized.get("idle_drain_kw") or 0.0) > 0.0:
+        save_spec["idle_drain_kw"] = float(normalized["idle_drain_kw"])
     if not id_locked and provisional:
         save_spec[ID_PROVISIONAL_LABEL_KEY] = provisional
     inv_persist = str(normalized.get("inverter_id") or "").strip()
@@ -511,7 +568,7 @@ def upsert_battery(
         provisional_from_ui=str(raw_spec.get(ID_PROVISIONAL_LABEL_KEY) or "").strip(),
         force_from_label=force_id_from_label,
     )
-    assert_unique_label(label or entity_id, batteries, exclude_id=entity_id)
+    assert_unique_label(label or entity_id, batteries, exclude_id=old_id or entity_id)
     bindings_src = _resolve_battery_bindings_src(
         raw_spec, existing, old_id=old_id, entity_id=entity_id
     )
@@ -529,9 +586,11 @@ def upsert_battery(
     )
     from ehal.required_signals import grid_tied_house_battery_ids
     from house_config.required_signal_activation import activate_battery_required
+    from runtime_store.ehal_setup import active_ehal_backend
 
     save_spec = activate_battery_required(
         save_spec,
+        backend=active_ehal_backend(),
         grid_tied_house=entity_id
         in grid_tied_house_battery_ids([save_spec], data.get("inverters")),
     )
@@ -549,18 +608,24 @@ def upsert_battery(
 
     # Components first (validated on save), then scenarios and consumers; one reinit
     # at the end, so no reinit sees the new id in one file and the old in the other.
+    new_attached = list(save_spec.get("attached_consumer_ids") or [])
+    # Push battery→consumer when the attached list changed or the id did
+    # (consumers carry the powerstation id); not otherwise, or auto-persist
+    # of inherited fields would detach consumers.
+    links_changed = new_attached != prev_attached
+    push_links = is_powerstation and (links_changed or renamed)
+    if push_links and links_changed:
+        # Before any write: a link change needs the live profile.
+        live_profile_id_for_powerstation_links()
     with _io.deferred_reinit():
         _ent()._save_components_document(data)
         _update_scenarios_for_battery_save(
             entity_id, old_id, is_powerstation=is_powerstation
         )
-        if is_powerstation:
-            new_attached = list(save_spec.get("attached_consumer_ids") or [])
-            # Push battery→consumer when the attached list changed or the id did
-            # (consumers carry the powerstation id); not otherwise, or auto-persist
-            # of inherited fields would detach consumers.
-            if new_attached != prev_attached or renamed:
-                sync_consumers_from_powerstation_attached(entity_id, new_attached)
+        if push_links:
+            sync_consumers_from_powerstation_attached(
+                entity_id, new_attached, old_id=old_id, links_changed=links_changed
+            )
     return entity_id
 
 

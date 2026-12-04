@@ -11,7 +11,6 @@ description: >-
   before any tag (GitHub Actions → GHCR + GitHub Release; local Docker push as fallback).
   A tag only builds a release candidate; the user tests it on the target platform and
   approves job promote (environment release-approval) before anything reaches users.
-  On version bump / pre-release publish, sync docker/compose/*-alpha.yml image tags to version.py.
   After the release is approved (B or C), reset branch streamlitcloud to that release tag and push.
   Use for "end session", "backlog sync", "commit and push", or an explicit request to conclude the session.
 ---
@@ -31,8 +30,8 @@ Run in parallel:
 - `git diff --cached`
 - `git log -5 --oneline` (commit style)
 - Chat history for this session: what was completed, what remains open?
-- **Private earnie-env (if present):** `git status` / `git diff` in the sibling private site-pack repo (default `..\Earnie-env-home`, see `docs/einrichtung/private-env.md` / `scripts/link_private_env.ps1`). Do not invent a second path; if the junction exists, follow its target.
-- **Worktree session (`parallel-sessions.mdc`):** if this session worked in `..\earnie-wt\<class>-<slug>`, gather status/diff **there** (that branch is what gets committed), plus `git worktree list` in the main checkout. Do not commit the main checkout's unrelated changes from a worktree session — they belong to the user or another session.
+- **Private earnie-env (if present):** `git status` / `git diff` in the sibling private site-pack repo (default `..\Earnie-env-home`, see `docs/dev/private-env.md` / `scripts/link_private_env.ps1`). Do not invent a second path; if the junction exists, follow its target.
+- **Shared checkout (`parallel-sessions.mdc`):** other sessions may have uncommitted changes in the same checkout; commit only this session's files — the rest belongs to the user or another session.
 - **Private regression repo (if present):** `git status -sb` in `Earnie-regression-private` (parent of `$EARNIE_REGRESSION_PRIVATE_DIR`, default sibling `..\Earnie-regression-private`, see `docs/workflow/regression-suite.md` §4). Needed for §2b and the publish-guide warning.
 
 ### 2. Classify changes
@@ -92,9 +91,9 @@ Keep the schema from `backlog/Backlog.md` / `backlog/Backlog-Bugfixes.md` / `bac
 - **backlog/Backlog-Bugfixes.md:** open prod bugs/regressions; when done **suggest PATCH only** and ask the user — do not change silently
 - **`## Bugfix Verifications Pending`:** implemented fixes awaiting live verification — move here after commit, **not** to `backlog/Backlog-Erledigt.md`; archive only after successful verification (see `.cursor/rules/backlog.mdc`)
 - **`## Document Review Findings`:** docs corrections only — after fix, archive directly in `backlog/Backlog-Erledigt.md` (`### Document Review …`); **skip** Verifications Pending (skill `doc-review-findings`)
-- **Bugfix regression (soft):** If this session included a **code** bugfix, apply skill `bugfix-regression-test` before finishing Phase 1 — remind and propose a pytest regression (**A**; cite GitHub `#N` when available) and, when a recorder dump shows the bug in a compared metric, a private golden case (**B**, see §2b). Do not block commit if the user declines or an exception applies (docs-only, config/env, hardware-only); note the skip reason briefly. Verifications Pending entries name the pytest path and/or the `REG-…` case.
-- **Audience marker (required):** every new or archived top-level entry in `Backlog.md` / `Backlog-Erledigt.md` carries `[feat]`, `[qual]` or `[dev]` after its bold title (`backlog.mdc` §7). If one is missing, **ask the user** (with a proposal) before writing the entry. Bugfix entries need none.
-- **backlog/Backlog.md:** feature backlog (version blocks), packaging, reference — only remaining open phases/sub-items
+- **Bugfix regression (hard):** If this session included a **code** bugfix, apply skill `bugfix-regression-test` before finishing Phase 1 — the fix is committed only with a new pytest regression (**A**; cite GitHub `#N` when available) and/or, when a recorder dump shows the bug in a compared metric, a private golden case (**B**, see §2b). Without one, only an exception from the skill (docs-only, config/env, hardware-only) or the user's explicit decision in chat; the reason goes into the backlog entry. Verifications Pending entries name the pytest path and/or the `REG-…` case.
+- **Audience marker (required):** every new or archived top-level entry in `Backlog.md` / `Backlog-Erledigt.md` carries `[feat]`, `[fix]`, `[qual]` or `[dev]` after its bold title (`backlog.mdc` §7). If one is missing, **ask the user** (with a proposal) before writing the entry. Bugfix entries need none.
+- **backlog/Backlog.md:** feature backlog of the numbered versions in progress (version blocks) — only remaining open phases/sub-items; new ideas and items without a numbered version go to the private future backlog (`backlog.mdc` §8)
 - **backlog/Backlog-Erledigt.md:** New section `### <Topic> (YYYY-MM-DD)` with date **today** (local time Europe/Vienna)
 - Document only what was actually completed in the session/diff — do not invent items
 - Leave open next steps for partially completed items
@@ -124,8 +123,6 @@ git push
 ```
 
 On failure (upstream, auth): state the cause, do not blindly retry.
-
-**Worktree session:** push the worktree's branch (`git push -u origin <class>/<slug>`), then ask how to integrate: PR to `main` (default) or merge in the main checkout (only if the user confirms the main checkout is free). After the merge — or if the branch is abandoned — remove the worktree (`git worktree remove ..\earnie-wt\<class>-<slug>`, `git branch -d <class>/<slug>`). `review` worktrees have nothing to push: just remove them. See `docs/workflow/parallel-sessions.md` §2.
 
 ### 6. Phase 1 report + publish decision guide
 
@@ -185,41 +182,9 @@ and attach the report (release checklist §1). Private regression repo: <clean+p
 3. If `version.py` is already a pre-release and the user wants community test: recommend **B** (tag as-is), not a silent bump.
 4. If mid MINOR backlog cycle and community test is desired: recommend **D** then **B** with target `X.Y.Z-alpha.N` of the *upcoming* release — not a PATCH on the last official.
 5. Never bump `version.py` or push a tag until the user picks a letter (or equivalent clear wording: “publish alpha”, “official release”, “skip”).
-6. After **D**: propose exact string → wait → edit `version.py` → **run Alpha compose sync** (below) when the new string is a pre-release → commit (include synced YAML) → push → re-show the guide with the new `version.py` → user picks **B** or **C** (or **A**).
-7. Before **B**: **run Alpha compose sync** (or verify already matching). Do not tag until the three `*-alpha.yml` files pin `version.py`.
-8. **Release notes (B / C):** if `.github/release-notes/v<version>.md` does not exist, the next step is skill `release-notes` (draft → maintainer review), **before** any tag. Never write the final file from an unreviewed draft. For `-dev` versions and choice **A**: no release notes.
-9. **Regression warning (soft, never blocks):** scan `## Bugfix Verifications Pending` in `backlog/Backlog-Bugfixes.md` for case IDs matching `REG-\d+-`. If any is cited and `Earnie-regression-private` is **missing**, **dirty** (`git status --porcelain` non-empty) or **unpushed** (ahead of / no upstream), add a visible warning to the guide, e.g. “⚠ REG-142-eauto-deadline cited, private repo has uncommitted changes — the regression report only records the private `HEAD` SHA, so the release gate would not see this golden.” Fill in the live state; otherwise show “clean+pushed @ <short SHA>”. The user may still pick any letter (hard gate only with Regression P3).
-
----
-
-## Alpha compose sync (`version.py` → `*-alpha.yml`)
-
-Keep community Alpha stacks pointing at the current pre-release image.
-
-**Files (always all three):**
-
-- `docker/compose/synology-alpha.yml`
-- `docker/compose/loxberry-alpha.yml`
-- `docker/compose/proxmox-alpha.yml`
-
-**When to run**
-
-| Trigger | Action |
-|---------|--------|
-| **D** bump — new `version.py` contains `-` (alpha/beta/rc) | Set each file’s `image:` to `ghcr.io/jochentcc/earnie-energy:<version.py>` |
-| **D** bump — new `version.py` is clean `X.Y.Z` (official) | **Do not** change alpha compose (leave last pre-release pin); `*_productive.yml` stay on `:latest` |
-| Before **B** publish | Verify all three `image:` lines equal `ghcr.io/jochentcc/earnie-energy:<version.py>`; if not, sync, then commit + push before tagging |
-| **C** / **A** | No alpha compose edit required |
-
-**How**
-
-1. Read `__version__` from `version.py` (no `v` prefix).
-2. Replace the image line in each alpha compose file with exactly:  
-   `image: ghcr.io/jochentcc/earnie-energy:<version>`  
-   (preserve indentation; only change the tag after the last `:`).
-3. If `docs/einrichtung/container.md` (or similar) hardcodes an example pre-release tag for Alpha, update that example to the same `<version>` in the same change set.
-4. Include the synced files in the **same commit** as the `version.py` bump when doing **D**; for a late fix before **B**, a small follow-up commit is OK.
-5. Never point alpha compose at `:latest`. Never edit `*_productive.yml` image tags in this sync (they stay `:latest`).
+6. After **D**: propose exact string → wait → edit `version.py` → commit → push → re-show the guide with the new `version.py` → user picks **B** or **C** (or **A**).
+7. **Release notes (B / C):** if `.github/release-notes/v<version>.md` does not exist, the next step is skill `release-notes` (draft → maintainer review), **before** any tag. Never write the final file from an unreviewed draft. For `-dev` versions and choice **A**: no release notes.
+8. **Regression warning (soft, never blocks):** scan `## Bugfix Verifications Pending` in `backlog/Backlog-Bugfixes.md` for case IDs matching `REG-\d+-`. If any is cited and `Earnie-regression-private` is **missing**, **dirty** (`git status --porcelain` non-empty) or **unpushed** (ahead of / no upstream), add a visible warning to the guide, e.g. “⚠ REG-142-eauto-deadline cited, private repo has uncommitted changes — the regression report only records the private `HEAD` SHA, so the release gate would not see this golden.” Fill in the live state; otherwise show “clean+pushed @ <short SHA>”. The user may still pick any letter (hard gate only with Regression P3).
 
 ---
 
@@ -231,7 +196,6 @@ Start **only** on explicit **B** / **C** / “publish alpha” / “official rel
 
 - [ ] `version.py` on `origin/main` equals the intended tag without `v`
 - [ ] Channel correct: `-` in version → pre-release (**B**); clean `X.Y.Z` → official (**C**)
-- [ ] **If B:** all three `docker/compose/*-alpha.yml` have `image: ghcr.io/jochentcc/earnie-energy:<version.py>`
 - [ ] **Reviewed** release notes exist: `.github/release-notes/v<version>.md`, produced via skill `release-notes` (draft → maintainer review → `release_notes_finalize`). No generic default notes; **no notes and no tag for `-dev` versions**
 - [ ] If `runtime_store/migration/` gained steps since the previous tag: notes include `## Migration` (draft via `python -m scripts.migration_release_notes --since <tag>`) — see `docs/workflow/release-checklist.md` §1
 - [ ] HA Änderungsprotokoll: first prose line of those notes is user-facing (German, no pin/`latest` jargon) — see `docs/workflow/release-checklist.md` §1
@@ -246,8 +210,6 @@ Start **only** on explicit **B** / **C** / “publish alpha” / “official rel
 Read `version.py`. **Never change without explicit user approval** (see `versioning.mdc`).
 
 Prefer publishing from the ship line: `release/x.y` (or `release/<product>/x.y` on multi-product side repos) once the planned MINOR was moved there (official near + development continues on `main`; see `branching-hotfix-playbook.md`), otherwise `main`. After an alpha/beta/rc tag, leave that pre-release string on the ship line until the next approved bump — do **not** bump back to the previous official version. Port release-line fixes to `main` via PR when appropriate.
-
-If publishing **B** and alpha compose is out of date: run **Alpha compose sync**, commit, push, then continue.
 
 ### 2. Primary: push version tag (CI)
 
@@ -326,9 +288,7 @@ Report twice: after the tag push (candidate built, §2a instructions, approval p
 - Channel + `version.py` value
 - `streamlitcloud` reset to the release tag (or note if skipped/failed)
 - **If B (pre-release):**
-  - Testers: `docker compose --project-directory . -f docker/compose/<host>-alpha.yml pull` then `up -d`  
-    (Synology / LoxBerry / Proxmox: `synology-alpha.yml` / `loxberry-alpha.yml` / `proxmox-alpha.yml` — already pin `:<version>`)
-  - Or pin manually: `ghcr.io/jochentcc/earnie-energy:<version>`
+  - Testers: after `promote`, set `image:` in their `*_productive.yml` to `:next`, or pin `ghcr.io/jochentcc/earnie-energy:<version>`; LoxBerry plugin channel `prerelease`, HA add-on „Earnie (Vorabversion)“
   - Prod `*_productive.yml` with `:latest` is unchanged — last official
 - **If C (official):** deploy with usual compose pull of `:latest` or `:<version>`
   - Synology / LoxBerry / Proxmox: `docker compose --project-directory . -f docker/compose/<host>_productive.yml pull` then `up -d`

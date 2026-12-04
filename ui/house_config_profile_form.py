@@ -40,113 +40,11 @@ from ui.house_config_io import (
 from ui.auto_persist import auto_persist
 from ui.form_layout import (
     WIDE_LABEL_RATIOS,
-    labeled_checkbox,
+    form_group,
     labeled_number_input,
     labeled_selectbox,
     labeled_text_input,
 )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _render_profile_select_row(profile_options: list[str]):
@@ -232,6 +130,9 @@ def _preview_consumers(consumers: list[dict], heating: dict) -> list[dict]:
             continue
         if consumer.get("type") == "thermal_annual":
             consumer = {**consumer, **thermal_preview_fields(heating)}
+        if consumer.get("type") == "ev":
+            # The form stores no power on an EV; the charts charge it with the pair power.
+            consumer = ev_preview_view(consumer)
         out.append(consumer)
     return out
 
@@ -239,7 +140,6 @@ def _preview_consumers(consumers: list[dict], heating: dict) -> list[dict]:
 def _edit_and_sync_consumers(
     session_scope: str, location: dict, heating: dict
 ) -> tuple[list, list]:
-    st.subheader("Verbraucher")
     st.caption(
         "Optional — ohne Verbraucher gilt der gesamte Jahresverbrauch als Grundlast. "
         "„Haus Wärme“ ist nicht erforderlich."
@@ -276,7 +176,12 @@ def _edit_and_sync_consumers(
         horizon_fields=location,
     )
     st.session_state[_SESSION_CONSUMERS_KEY] = resolved_for_preview
-    return resolved, _preview_consumers(resolved_for_preview, heating)
+    try:
+        preview_consumers = _preview_consumers(resolved_for_preview, heating)
+    except ValueError as exc:
+        st.error(f"Verbraucher nicht berechenbar: {exc}")
+        st.stop()
+    return resolved, preview_consumers
 
 
 def _render_baseload_preview(
@@ -322,85 +227,11 @@ def _render_baseload_preview(
     return preview
 
 
-def _render_household_size(existing: dict, *, session_scope: str) -> dict:
-    """Personen im Haushalt next to the Jahresverbrauch; the reference line follows later.
-
-    Returns ``persons`` and ``slot``, a container filled by ``_render_household_reference``
-    once the consumers (and their annual kWh) are known.
-    """
-    from house_config.house_thermal import PERSONS_KEY
-    from house_config.profile_schema_defaults import profile_default
-
-    persons = int(
-        labeled_number_input(
-            "Personen im Haushalt",
-            min_value=1,
-            value=int(existing.get(PERSONS_KEY, profile_default(PERSONS_KEY))),
-            help=(
-                "Für den Richtwert Haushaltsstrom und den Warmwasserbedarf der Heizung."
-            ),
-            key=_scoped_key(session_scope, "house_persons"),
-        )
-    )
-    return {"persons": persons, "slot": st.container()}
-
-
-def _render_household_reference(
-    household: dict,
-    annual_kwh: float,
-    preview_consumers: list,
-    heating: dict,
-    *,
-    cooling_kwh: float = 0.0,
-) -> None:
-    """SUSI P6: household electricity of the profile vs. the reference value per persons."""
-    from house_config.household_reference import (
-        DEVIATION_WARN_FRACTION,
-        household_comparison,
-    )
-
-    persons = household["persons"]
-    comparison = household_comparison(
-        annual_kwh, persons, preview_consumers, cooling_kwh=cooling_kwh
-    )
-    deviation_pct = int(round(comparison["deviation"] * 100))
-    reference = comparison["reference_kwh"]
-    persons_text = f"{persons} Person" if persons == 1 else f"{persons} Personen"
-    with household["slot"]:
-        if annual_kwh <= 0.0:
-            st.caption(
-                f"Richtwert Haushaltsstrom (SUSI, {persons_text}): {reference:.0f} kWh/a."
-            )
-            return
-        excluded = ""
-        if comparison["excluded_labels"]:
-            excluded = (
-                f" ohne {', '.join(comparison['excluded_labels'])} "
-                f"({comparison['excluded_kwh']:.0f} kWh/a)"
-            )
-        st.caption(
-            f"Haushaltsstrom laut Profil: {comparison['household_kwh']:.0f} kWh/a "
-            f"(Jahresverbrauch{excluded}) · Richtwert (SUSI, {persons_text}): "
-            f"{reference:.0f} kWh/a · Abweichung {deviation_pct:+d} %"
-        )
-        if not heating["heating_enabled"]:
-            st.caption(
-                "„Heizung betrachten“ ist aus: ein Heizungsstrom ist im Haushaltsstrom "
-                "enthalten."
-            )
-        if comparison["warn"]:
-            st.warning(
-                f"Der Haushaltsstrom weicht um {deviation_pct:+d} % vom Richtwert "
-                f"für {persons_text} ab (mehr als ±{DEVIATION_WARN_FRACTION * 100:.0f} %). "
-                "Jahresverbrauch, Personenzahl und Verbraucher prüfen."
-            )
-
-
-def _render_profile_identity(ctx: dict) -> tuple[str, str, float, dict, dict, bool]:
-    session_scope = ctx["session_scope"]
+def _render_profile_label(ctx: dict) -> tuple[str, str]:
+    """Bezeichnung above the groups; returns the label and the id a save would use."""
     label = labeled_text_input(
         "Bezeichnung",
-        key=_scoped_key(session_scope, "house_profile_label"),
+        key=_scoped_key(ctx["session_scope"], "house_profile_label"),
     )
     preview_id = _resolve_profile_id(
         is_new=ctx["is_new"],
@@ -408,129 +239,96 @@ def _render_profile_identity(ctx: dict) -> tuple[str, str, float, dict, dict, bo
         label=label,
         profile_ids=set(ctx["profile_ids"]),
     )
-    annual_kwh = labeled_number_input(
-        "Jahresverbrauch (kWh/a)",
-        min_value=0.0,
-        step=100.0,
-        key=_scoped_key(session_scope, "house_annual_kwh"),
-    )
-    household = _render_household_size(ctx["existing"], session_scope=session_scope)
-    absent_mode = labeled_checkbox(
-        "Abwesend / Urlaub",
-        key=_scoped_key(session_scope, "house_absent_mode"),
-        help=(
-            "Earnie-seitiger Abwesenheitsmodus (Live). "
-            "Wirkt zusammen mit dem Smarthome-Signal sens_absent_mode (ODER)."
-        ),
-    )
-    _render_absent_mode_status(profile_absent=bool(absent_mode))
-    location = _render_location_fields(session_scope=session_scope)
-    from ui.house_config_profile_horizon import render_horizon_section
+    return label, preview_id
 
-    location.update(
-        render_horizon_section(
-            ctx["existing"],
-            session_scope=session_scope,
-            latitude=location["latitude"],
-            longitude=location["longitude"],
+
+def _consumption_status(session_scope: str) -> str:
+    annual = _session_value(session_scope, "house_annual_kwh")
+    persons = _session_value(session_scope, "house_persons")
+    parts = []
+    if annual is not None:
+        parts.append(f"{float(annual):.0f} kWh/a")
+    if persons is not None:
+        parts.append(f"{int(persons)} Person" if int(persons) == 1 else f"{int(persons)} Personen")
+    return " · ".join(parts)
+
+
+def _render_consumption_group(ctx: dict) -> tuple[float, dict]:
+    """Group „Verbrauch & Haushalt“: Jahresverbrauch and Personen (+ reference slot)."""
+    session_scope = ctx["session_scope"]
+    with form_group(
+        "Verbrauch & Haushalt",
+        key=GROUP_KEYS["consumption"],
+        expanded=True,
+        required=True,
+        status=_consumption_status(session_scope),
+    ):
+        annual_kwh = labeled_number_input(
+            "Jahresverbrauch (kWh/a)",
+            min_value=0.0,
+            step=100.0,
+            key=_scoped_key(session_scope, "house_annual_kwh"),
         )
-    )
-    from ui.house_config_profile_pv_correction import (
-        render_fog_check_section,
-        render_fog_summary,
-        render_pv_correction_section,
-    )
-
-    render_fog_summary(ctx["existing"])
-
-    location.update(render_pv_correction_section(ctx["existing"], session_scope=session_scope))
-    location.update(render_fog_check_section(ctx["existing"], session_scope=session_scope))
-    return label, preview_id, float(annual_kwh), household, location, bool(absent_mode)
+        household = _render_household_size(ctx["existing"], session_scope=session_scope)
+    return float(annual_kwh), household
 
 
-def _render_absent_mode_status(*, profile_absent: bool) -> None:
-    from optimizer.absent_mode import ehal_read_state, effective_absent_mode, read_ehal_absent_mode
-
-    ehal_labels = {
-        "unbound": "nicht gebunden",
-        "unreadable": "nicht lesbar",
-        "on": "an",
-        "off": "aus",
-    }
-    try:
-        ehal_live, bound = read_ehal_absent_mode()
-    except Exception:
-        ehal_live, bound = None, False
-    state = ehal_read_state(ehal_live, bound=bound)
-    effective = effective_absent_mode(profile_absent, ehal_live)
-    st.caption(
-        f"Smarthome (EHAL): **{ehal_labels[state]}** · "
-        f"Wirksam (Live): **{'aktiv' if effective else 'inaktiv'}**"
-    )
-    if bound:
-        st.caption(
-            "Smarthome kann Abwesenheit aktiv halten, auch wenn der Earnie-Schalter aus ist."
-        )
+def _consumers_status(heating: dict) -> str:
+    shown = [
+        c
+        for c in st.session_state.get(_SESSION_CONSUMERS_KEY, [])
+        if not _hidden_heating_consumer(c, heating)
+    ]
+    return "keine" if not shown else f"{len(shown)}"
 
 
-def render_house_profile_tab() -> None:
-    from ui.house_config_plant import (
-        render_plant_export_limit,
-        render_plant_grid_meter_assertions,
-    )
+def _render_consumers_group(
+    ctx: dict, location: dict, heating: dict, cooling: dict, annual_kwh: float
+) -> tuple[list, list, dict, float]:
+    """Group „Verbraucher“: consumer forms, then the balance (Grundlast) right below them.
 
-    ctx = _render_profile_selector()
-    render_plant_export_limit()
-    render_plant_grid_meter_assertions()
-    label, preview_id, annual_kwh, household, location, absent_mode = _render_profile_identity(
-        ctx
-    )
-    from ui.house_config_profile_house_thermal import render_house_heating_section
-
-    heating = render_house_heating_section(
-        session_scope=ctx["session_scope"],
-        existing=ctx["existing"],
-        persons=household["persons"],
-        annual_kwh=annual_kwh,
-    )
-    from house_config.house_cooling import COOLING_ENABLED_KEY
+    Returns ``resolved``, ``resolved_for_preview``, the baseload ``preview`` and the
+    cooling kWh.
+    """
     from ui.house_config_profile_cooling import (
         cooling_preview_kwh,
         cooling_profile_fields,
         render_cooling_metric,
-        render_house_cooling_section,
         with_cooling,
     )
     from ui.house_config_profile_house_thermal import thermal_preview_fields
 
-    cooling = render_house_cooling_section(
-        session_scope=ctx["session_scope"], existing=ctx["existing"], heating=heating
-    )
-    heating[COOLING_ENABLED_KEY] = cooling[COOLING_ENABLED_KEY]
-    resolved, resolved_for_preview = _edit_and_sync_consumers(
-        ctx["session_scope"], location, heating
-    )
-    resolved = with_cooling(resolved, cooling)
-    resolved_for_preview = with_cooling(resolved_for_preview, cooling)
-    session_consumers = list(st.session_state.get(_SESSION_CONSUMERS_KEY, []))
-    try:
-        cooling_kwh = cooling_preview_kwh(
-            with_cooling(session_consumers, cooling),
-            heating=heating,
-            cooling=cooling,
-            preview_carrier=lambda c: {**c, **thermal_preview_fields(heating)},
+    session_scope = ctx["session_scope"]
+    with form_group(
+        "Verbraucher",
+        key=GROUP_KEYS["consumers"],
+        expanded=True,
+        status=_consumers_status(heating),
+    ):
+        resolved, resolved_for_preview = _edit_and_sync_consumers(
+            session_scope, location, heating
         )
-    except (ValueError, RuntimeError, OSError) as exc:
-        st.error(f"Klimaanlage nicht berechenbar: {exc}")
-        st.stop()
-    render_cooling_metric(cooling_kwh)
-    preview = _render_baseload_preview(
-        annual_kwh,
-        resolved_for_preview,
-        ctx["existing"],
-        ctx["session_scope"],
-        cooling_kwh=cooling_kwh,
-    )
+        resolved = with_cooling(resolved, cooling)
+        resolved_for_preview = with_cooling(resolved_for_preview, cooling)
+        session_consumers = list(st.session_state.get(_SESSION_CONSUMERS_KEY, []))
+        try:
+            cooling_kwh = cooling_preview_kwh(
+                with_cooling(session_consumers, cooling),
+                heating=heating,
+                cooling=cooling,
+                preview_carrier=lambda c: {**c, **thermal_preview_fields(heating)},
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            st.error(f"Klimaanlage nicht berechenbar: {exc}")
+            st.stop()
+        render_cooling_metric(cooling_kwh)
+        preview = _render_baseload_preview(
+            annual_kwh,
+            resolved_for_preview,
+            ctx["existing"],
+            session_scope,
+            cooling_kwh=cooling_kwh,
+        )
     # The charts (Gesamt-Lastverhalten) model the cooling from these keys; the preview
     # Grundlast above already has it taken out.
     preview["cooling_profile"] = cooling_profile_fields(
@@ -539,6 +337,30 @@ def render_house_profile_tab() -> None:
         cooling=cooling,
         preview_carrier=lambda c: {**c, **thermal_preview_fields(heating)},
     )
+    return resolved, resolved_for_preview, preview, cooling_kwh
+
+
+def render_house_profile_tab() -> None:
+    """Hausprofil tab: header, then the groups in data-flow order (layout doc, stage 1).
+
+    Order constraints: the horizon (Sonne & Horizont) and the heating state feed the
+    consumer forms, so both render before „Verbraucher“.
+    """
+    ctx = _render_profile_selector()
+    session_scope = ctx["session_scope"]
+    label, preview_id = _render_profile_label(ctx)
+    annual_kwh, household = _render_consumption_group(ctx)
+    location = _render_location_group(session_scope)
+    _render_grid_group(session_scope, location)
+    _render_sun_group(ctx, location)
+    heating = _render_heating_group(
+        ctx, persons=household["persons"], annual_kwh=annual_kwh
+    )
+    cooling = _render_cooling_group(ctx, heating)
+    resolved, resolved_for_preview, preview, cooling_kwh = _render_consumers_group(
+        ctx, location, heating, cooling, annual_kwh
+    )
+    absent_mode = _render_absence_group(session_scope)
     _render_household_reference(
         household, annual_kwh, resolved_for_preview, heating, cooling_kwh=cooling_kwh
     )
@@ -628,12 +450,15 @@ from ui.house_config_profile_ev import (  # noqa: E402
     _render_day_schedule,
     _render_ev_fields,
     _seed_ev_defaults_on_type_switch,
+    ev_preview_view,
 )
 from ui.house_config_profile_thermal import (  # noqa: E402
     _consumer_expander_title,
     _inject_profile_geo,
     _live_consumer_for_annual,
-    _render_location_fields,
+    _render_location_core,
+    _render_nne_arbeitspreis,
+    _render_pv_default_row,
     _render_thermal_annual_fields,
     _render_thermal_rc_fields,
     _render_thermal_solar_fields,
@@ -651,6 +476,20 @@ from ui.house_config_profile_save import (  # noqa: E402
     _perform_house_profile_save,
     _render_house_profile_save,
     _resolve_consumer_ids,
+)
+from ui.house_config_profile_groups import (  # noqa: E402
+    GROUP_KEYS,
+    _on_off,
+    _render_absence_group,
+    _render_absent_mode_status,
+    _render_cooling_group,
+    _render_grid_group,
+    _render_heating_group,
+    _render_household_reference,
+    _render_household_size,
+    _render_location_group,
+    _render_sun_group,
+    _session_value,
 )
 from ui.house_config_profile_consumers import (  # noqa: E402
     _render_consumer_form,

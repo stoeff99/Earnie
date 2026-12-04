@@ -41,7 +41,7 @@ from ui.backtesting_runner import (
 from ui.backtesting_time_ranges import render_time_range_help
 from ui.doc_links import DocLink, get_page_docs, markdown_doc_link
 from ui.scenario_form_helpers import ordered_user_scenario_ids
-from scripts.run_backtesting import BACKTESTING_YEAR, HISTORICAL_REFERENCE_LABEL
+from simulation.backtesting_labels import BACKTESTING_YEAR, HISTORICAL_REFERENCE_LABEL
 _LEGACY_STALE_WARNING = (
     "Älterer Szenario-Explorer-Lauf ohne Konfigurations-Fingerabdruck — "
     "bitte einmal neu berechnen."
@@ -85,8 +85,6 @@ def try_get_backtesting_scenarios() -> tuple[dict[str, dict] | None, str | None]
         return None, str(exc)
 
 
-
-
 def log_stale_reason(meta: dict) -> str | None:
     """'legacy' | 'mismatch' wenn veraltet, sonst None."""
     stored = meta.get("config_fingerprint")
@@ -100,14 +98,6 @@ def log_stale_reason(meta: dict) -> str | None:
     if stored != current:
         return "mismatch"
     return None
-
-
-def log_matches_current_config(meta: dict) -> bool:
-    return log_stale_reason(meta) is None
-
-
-
-
 
 
 def render_configured_scenarios() -> None:
@@ -126,7 +116,7 @@ def render_configured_scenarios() -> None:
     if not scenarios:
         st.caption(
             "Keine aktiven Szenarien für den Szenario-Explorer. "
-            "Im Szenarienkonfigurator „Aktiv für Szenario-Explorer“ setzen."
+            "Im Szenarienkonfigurator in der Übersicht „Aktiv im Explorer“ setzen."
         )
 
 _HORIZON_MODE_LABELS = {
@@ -156,36 +146,6 @@ def sync_horizon_selectbox_from_log(meta: dict) -> None:
         return
     st.session_state.backtesting_horizon_mode = log_horizon_mode(meta)
     st.session_state[_BACKTESTING_LOG_ANCHOR_KEY] = anchor
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def render_backtesting_block() -> None:

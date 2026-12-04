@@ -52,7 +52,16 @@ def render() -> None:
     from ui.charge_override_panel import render_charge_override_panel
 
     render_charge_override_panel()
+    from ui.pv_snow_panel import render_pv_snow_panel
+
+    render_pv_snow_panel()
 
     current_soc = ehal_live.read_ess_soc()
-    render_optimization_savings_and_chart(current_soc)
+    from runtime_store.optimization_history import HistoryReadError
+    from ui.history_read_error import show_history_read_error
+
+    try:
+        render_optimization_savings_and_chart(current_soc)
+    except HistoryReadError as exc:
+        show_history_read_error(exc, what="Chart und Ersparnis")
     render_countdown_block()

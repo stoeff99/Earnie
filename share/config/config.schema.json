@@ -97,6 +97,35 @@
         "forecast_model_path": {
           "type": "string",
           "description": "Pfad zur JSON mit OLS-Koeffizienten (scripts/train_price_forecast_model.py)."
+        },
+        "live_bias_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Rollierende EPEX-Bias-Korrektur (Day-Ahead minus OLS) auf prognostizierte Slots."
+        },
+        "live_bias_lookback_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 48,
+          "description": "Lookback-Fenster der Bias-Korrektur in Stunden."
+        },
+        "live_bias_cap_cent_kwh": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 12.0,
+          "description": "Absolute Kappe der Bias-Korrektur in ±Cent/kWh."
+        },
+        "live_bias_seam_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 2,
+          "description": "Bekannte Stunden vor dem ersten prognostizierten Slot, deren Abweichung den Anschluss bestimmt."
+        },
+        "live_bias_seam_decay_hours": {
+          "type": "number",
+          "minimum": 0,
+          "default": 8.0,
+          "description": "Stunden, in denen der Anschluss in Stundenstufen in die Bias-Korrektur übergeht; 0 = ohne Anschluss."
         }
       }
     },
@@ -201,6 +230,31 @@
           "type": "integer",
           "minimum": 1,
           "description": "Auto-Refresh für Charts 1+2 in Sekunden (Standard: 60)."
+        },
+        "chart_aspect_ratios": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Seitenverhältnis Breite:Höhe der Monitor-Charts auf Desktop und Tablet, je Chart eine Zahl (3 = 3:1). Mindesthöhe 320 px, beim Sankey die Höhe, die seine Verbraucher brauchen. Gilt beim nächsten Neuladen der Seite, ohne Neustart. Telefone behalten die feste Höhe.",
+          "properties": {
+            "chart1": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 10,
+              "description": "Chart 1: Leistung, SoC & Preis (Standard: 3)."
+            },
+            "chart2": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 10,
+              "description": "Chart 2: Kontostand (Standard: 3)."
+            },
+            "sankey": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 10,
+              "description": "Energiefluss (Sankey) (Standard: 3)."
+            }
+          }
         },
         "fragment_refresh_status_sec": {
           "type": "integer",
@@ -361,7 +415,7 @@
         },
         "price_provider": {
           "type": "string",
-          "description": "Legacy label without effect. The SE API fetch uses Energy-Charts through Edibert (monthly cache, no aWATTar fallback)."
+          "description": "Legacy label without effect. The SE API fetch uses Energy-Charts through Earnie-TarEd (monthly cache, no aWATTar fallback)."
         },
         "price_range": {
           "type": "string",

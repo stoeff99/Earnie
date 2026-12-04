@@ -1,10 +1,12 @@
 """Backtesting-UI: cons_data.csv anzeigen, prüfen und generieren."""
 from __future__ import annotations
 
+import requests
 import streamlit as st
 
 from data import cons_data_store
-from scripts.generate_cons_data import generate
+from opendata.http import ApiUnreachableError
+from ui.cons_data_refresh import regenerate_consumption_baseline
 from ui.backtesting_results_helpers import cons_data_has_flex_energy
 from ui.backtesting_time_ranges import cons_data_section_caption, render_time_range_help
 from ui.consumption_display import ConsumptionDisplayMode, render_consumption_display
@@ -12,6 +14,10 @@ from ui.consumption_display import ConsumptionDisplayMode, render_consumption_di
 import config
 from house_config.scenario_resolution import DEFAULT_LIVE_SCENARIO_ID
 
+_ARCHIVE_UNREACHABLE = (
+    "Verbrauchsdiagramm nicht verfügbar: Die modellierte PV braucht Klimadaten aus dem "
+    "Open-Meteo-Archiv, das gerade nicht nutzbar ist ({reason}). Lade die Seite später neu."
+)
 _MATCH_OK = "Passt zur aktuellen Konfiguration (Verbraucher-IDs und Synthese-Parameter)."
 _MATCH_MISSING_META = (
     "Prüfung nicht möglich (keine Meta-Datei) — bitte Verbrauchsdaten neu generieren."
@@ -86,7 +92,7 @@ def _render_cons_data_balance(df) -> None:
 
 def _render_cons_data_generate_button(*, run_active: bool) -> None:
     clicked = st.button(
-        "Verbrauchsdaten generieren (synthetisch)",
+        "Verbrauchsdaten generieren (synthetisch, Messwerte bleiben)",
         key="backtesting_cons_data_generate_btn",
         disabled=run_active,
     )
@@ -98,7 +104,7 @@ def _render_cons_data_generate_button(*, run_active: bool) -> None:
         return
     with st.status("Generiere Verbrauchsdaten…", expanded=True) as status:
         try:
-            generate(source="synthetic")
+            regenerate_consumption_baseline()
         except Exception as exc:
             status.update(label="Generierung fehlgeschlagen", state="error")
             st.error(f"Generierung fehlgeschlagen: {exc}")
@@ -141,6 +147,9 @@ def _render_cons_data_charts(path: str) -> None:
         )
     except ValueError as exc:
         st.error(f"Verbrauchsdaten konnten nicht visualisiert werden: {exc}")
+    except (ApiUnreachableError, requests.RequestException) as exc:
+        # Scoped: only the chart needs the archive; status, scenarios and run buttons still render.
+        st.error(_ARCHIVE_UNREACHABLE.format(reason=exc))
 
 
 def render_cons_data_section(*, run_active: bool = False) -> bool:

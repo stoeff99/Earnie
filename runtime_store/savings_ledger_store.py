@@ -18,15 +18,15 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
 from data.planning_window import (
-    align_to_planning_timezone,
     next_sunrise_after,
     previous_sunrise_before,
 )
 from optimizer.schedule import quarter_hour_slot_start
+from optimizer.slot_duration import fixed_offset_local
 from runtime_store.history_chart_rows import (
     _import_price_cent_from_entry,
-    _index_entries_by_slot,
 )
+from runtime_store.log_slot_time import log_entry_instant
 from runtime_store.persist_paths_base import (
     savings_ledger_file,
     savings_ledger_slots_file,
@@ -332,6 +332,16 @@ def _plugged_in_by_consumer(entry: dict[str, Any]) -> dict[str, bool]:
     return states
 
 
+def _shadow_limits(entry: dict[str, Any]) -> dict[str, float] | None:
+    """Plan battery limits the entry's cycle logged (``shadow_battery_limits``, v4); ``None`` before."""
+    limits = entry.get("shadow_battery_limits")
+    if limits is None:
+        return None
+    if not isinstance(limits, dict):
+        raise ValueError(f"savings ledger: shadow_battery_limits is no dict: {limits!r}")
+    return {str(k): float(v) for k, v in limits.items()}
+
+
 def pending_slot_from_entry(
     slot_start: datetime,
     slot_entry: dict[str, Any] | None,
@@ -349,6 +359,7 @@ def pending_slot_from_entry(
         "planned_flex_kw": _planned_flex_kw(slot_entry),
         "filter_native": _filter_native_windows(slot_entry),
         "plugged_in": _plugged_in_by_consumer(slot_entry),
+        "shadow_limits": _shadow_limits(slot_entry),
     }
 
 
@@ -375,6 +386,7 @@ def ledger_input_from_pending(
         planned_flex_kw=dict(pending.get("planned_flex_kw") or {}),
         filter_native=dict(pending.get("filter_native") or {}),
         plugged_in=dict(pending.get("plugged_in") or {}),
+        shadow_limits=pending.get("shadow_limits"),
     )
 
 
@@ -397,6 +409,50 @@ def ledger_input(
     )
 
 
+def host_planning_moment(moment: datetime, timezone_name: str) -> datetime:
+    """A host clock time as planning-local aware time (live hook and rebuild alike).
+
+    Naive times (``datetime.now()``, the sampler's ``interval_start``, the log's
+    ``written_at`` / ``completed_at``) are host-local, not planning-local: on a ``TZ=UTC``
+    host (HA add-on) for a plant in Europe/Vienna they are 1-2 h off otherwise. A rebuild
+    on a machine in another zone than the one that wrote the log stays off by that offset
+    for entries without ``written_at_utc``.
+
+    Returns a fixed-offset time: the two passes of the repeated autumn hour stay two slots
+    (``ZoneInfo`` datetimes of one zone compare by wall clock and ignore ``fold``).
+    """
+    # Imported here and called through the module so tests can patch ``host_aware``.
+    from runtime_store import capacity_peak_store
+
+    if moment.tzinfo is None:
+        moment = capacity_peak_store.host_aware(moment)
+    return fixed_offset_local(moment, ZoneInfo(timezone_name))
+
+
+def log_entry_time(entry: dict[str, Any]) -> datetime | None:
+    """The entry's instant (aware UTC, ``log_slot_time.log_entry_instant``): ``written_at_utc``
+    first, as the history chart reads it; ``None`` without a clear time (also an old naive
+    time inside the repeated autumn hour)."""
+    return log_entry_instant(entry)
+
+
+def _entries_by_host_slot(
+    entries: list[dict[str, Any]], timezone_name: str
+) -> dict[datetime, dict[str, Any]]:
+    """Newest log entry per planning slot, entry times read as host clock times."""
+    by_slot: dict[datetime, tuple[datetime, dict[str, Any]]] = {}
+    for entry in entries:
+        raw = log_entry_time(entry)
+        if raw is None:
+            continue
+        moment = host_planning_moment(raw, timezone_name)
+        slot = quarter_hour_slot_start(moment)
+        existing = by_slot.get(slot)
+        if existing is None or moment > existing[0]:
+            by_slot[slot] = (moment, entry)
+    return {slot: entry for slot, (_, entry) in by_slot.items()}
+
+
 def ledger_inputs_from_entries(
     entries: Iterable[dict[str, Any]],
     timezone_name: str,
@@ -407,14 +463,16 @@ def ledger_inputs_from_entries(
     ``ledger_input_from_pending``)."""
     entries = list(entries)
     closed_by = index_closed_intervals_by_start(entries)
-    by_slot = _index_entries_by_slot(entries)
+    by_slot = _entries_by_host_slot(entries, timezone_name)
     inputs: list[LedgerInput] = []
-    for naive_start in sorted(closed_by):
-        slot_start = quarter_hour_slot_start(align_to_planning_timezone(naive_start, timezone_name))
+    # Keys are naive host clock times (older logs) or aware instants (``interval_start_utc``).
+    starts = sorted(
+        (quarter_hour_slot_start(host_planning_moment(key, timezone_name)), key)
+        for key in closed_by
+    )
+    for slot_start, key in starts:
         inputs.append(
-            ledger_input(
-                slot_start, closed_by[naive_start], by_slot.get(slot_start), batteries=batteries
-            )
+            ledger_input(slot_start, closed_by[key], by_slot.get(slot_start), batteries=batteries)
         )
     return inputs
 

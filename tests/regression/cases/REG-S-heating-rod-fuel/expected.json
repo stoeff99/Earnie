@@ -1,0 +1,42 @@
+{
+  "engine": {
+    "earnie_version": "2.8.0-dev.42",
+    "solver": "highs",
+    "solver_mode": "strict",
+    "highspy": "1.15.1",
+    "EARNIE_CBC_STRICT": "1"
+  },
+  "tolerances": {
+    "default_pct": 0.05,
+    "per_metric_pct": {}
+  },
+  "invariants": [],
+  "metrics": {
+    "status_optimal": 1,
+    "n_slots": 96,
+    "cost_euro": -2.9477923273651014,
+    "objective_raw": -294.77923273651015,
+    "mode": 0,
+    "target_power_kw": 0.0,
+    "battery_plan_kw": 5.0,
+    "consumer_energy_kw_slot0_waermepumpe_heating_rod": 0.0
+  },
+  "plan": {
+    "plan_hash": "93277ab72865b120",
+    "diff_slots": null
+  },
+  "baseline": {
+    "git_sha": "b0f1b61f46c6341a455d56963d85c9018c317138",
+    "recorded_at": "2026-11-28T09:29:02Z",
+    "source": "update-golden"
+  },
+  "inputs": {
+    "files": {
+      "recorder_cycle": "d025845d591fe28b",
+      "config_snapshot": "c887b40f2ce5f861",
+      "open_meteo/47.5000_9.5000_2025-01-01_2025-12-31_Europe-Vienna_18.0_0.0.json": "3f19d237ce90494c"
+    },
+    "series": {},
+    "sums": {}
+  }
+}

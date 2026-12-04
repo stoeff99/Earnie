@@ -164,7 +164,9 @@ CONSUMER_FIELDS = [
     _cons("wasch", "number_input", "nom_1", "nominal_power_kw", 3.0),
     _cons("wasch", "number_input", "runs_1", "schedule.runs_per_week", 4, boundaries=(1, 7)),
     _cons("wasch", "number_input", "duration_1", "schedule.duration_h", 3.0),
-    _cons("wasch", "number_input", "start_1", "schedule.start_hour", 11, boundaries=(0, 23)),
+    # Upper bound 22: the pack runs 2 h, a run must end by midnight (start 23 is refused,
+    # tests/apptest/test_persist_consumers_apptest.py::test_t2_run_past_midnight_is_refused).
+    _cons("wasch", "number_input", "start_1", "schedule.start_hour", 11, boundaries=(0, 22)),
     _cons("wasch", "number_input", "shift_1", "schedule.start_shift_h", 2.0),
     _cons("wasch", "checkbox", "absent_opt_in_1", "absent_mode_enabled", True),
     # E-Auto (ev)
@@ -219,7 +221,7 @@ def _scen(kind, suffix, key, valid, stored=None, boundaries=()):
 SCENARIO_FIELDS = [
     _scen("text_input", "scenario_label", "label", "Neu Ünï – 日本 🏠"),
     _scen("text_input", "scenario_label", "label", "S"),
-    _scen("checkbox", "scenario_enabled", "enabled", False),
+    # „Aktiv im Explorer“ is a row of the overview: tests/apptest/test_scenario_overview_apptest.py
     _scen("selectbox", "scenario_import", "settings.import_tariff_id",
           "aWATTar Österreich", stored="awattar_at"),
     _scen("selectbox", "scenario_profile", "settings.house_profile_id",

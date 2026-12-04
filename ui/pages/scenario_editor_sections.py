@@ -1,14 +1,14 @@
 """Scenario editor tab sections (identity, entities, persist)."""
 from __future__ import annotations
 
-from datetime import date
-
 import streamlit as st
 
+from runtime_store.capacity_peak_store import planning_now
 from runtime_store.shadow.errors import ConfigReadOnlyError
 from ui.auto_persist import SHADOW_READONLY_CAPTION
 from ui.flash import flash
-from ui.form_layout import labeled_checkbox
+from ui.form_layout import labeled_checkbox, labeled_text_input
+from ui.pages.scenario_editor_overview import TEMPLATE_EMPTY
 from ui.house_config_io import (
     delete_scenario,
     list_batteries,
@@ -119,13 +119,8 @@ def _resolve_and_sync_scenario(live_id: str, catalogs: dict) -> dict:
     )
     selected = _resolve_scenario_selection(
         scenario_ids=scenario_ids,
-        scenario_labels=catalogs["scenario_labels"],
         live_id=live_id,
-        profiles=catalogs["profiles"],
-        batteries=catalogs["batteries"],
-        pv_systems=catalogs["pv_systems"],
-        import_tariffs=catalogs["import_tariffs"],
-        export_tariffs=catalogs["export_tariffs"],
+        catalogs=catalogs,
     )
     resolved = _scenario_template_and_scope(live_id, catalogs, selected, scenario_ids)
     _sync_scenario_session(
@@ -141,6 +136,18 @@ def _resolve_and_sync_scenario(live_id: str, catalogs: dict) -> dict:
     return resolved
 
 
+def _new_scenario_template(scenarios: list[dict], live_id: str) -> dict:
+    """Template of a new scenario as the overview buttons asked for it.
+
+    „Neu (leer)“ (``TEMPLATE_EMPTY``): no settings. „Duplizieren“: a copy of the named scenario
+    (Live when the session holds none, e.g. a page opened on „— neu —“ without a button).
+    """
+    source_id = str(st.session_state.get(_SESSION_TEMPLATE_SOURCE_KEY) or live_id or "").strip()
+    if source_id == TEMPLATE_EMPTY:
+        return new_scenario_template(scenarios)
+    return new_scenario_template(scenarios, source_id=source_id, live_id=live_id)
+
+
 def _scenario_template_and_scope(
     live_id: str,
     catalogs: dict,
@@ -153,11 +160,8 @@ def _scenario_template_and_scope(
         if not is_new
         else None
     )
-    source_id = str(
-        st.session_state.get(_SESSION_TEMPLATE_SOURCE_KEY) or live_id or ""
-    ).strip()
     scenario_template = (
-        new_scenario_template(catalogs["scenarios"], source_id=source_id, live_id=live_id)
+        _new_scenario_template(catalogs["scenarios"], live_id)
         if is_new
         else dict(existing or {})
     )
@@ -175,9 +179,12 @@ def _scenario_template_and_scope(
 
 
 def _prepare_scenario_tab(live_id: str) -> dict:
+    from ui.pages.scenario_editor_overview import apply_pending_overview_writes
     from ui.pages.scenario_editor_session import _apply_pending_scenario_select
 
     _apply_pending_scenario_select()
+    # Writes queued by the overview rows (enabled, position), before the file is read.
+    apply_pending_overview_writes(live_id)
     catalogs = _load_scenario_catalogs()
     resolved = _resolve_and_sync_scenario(live_id, catalogs)
     maps = _entity_option_maps(catalogs)
@@ -195,31 +202,16 @@ def _render_scenario_identity_fields(ctx: dict) -> str:
 
     is_live = bool(existing) and str(existing.get("id", "")).strip() == live_id
     label_key = scoped_widget_key(session_scope, "scenario_label")
-    enabled_key = scoped_widget_key(session_scope, "scenario_enabled")
 
-    label_col, enabled_col = st.columns(2)
-    label = label_col.text_input(
+    label = labeled_text_input(
         "Bezeichnung",
         key=label_key,
         disabled=is_live,
     )
     if is_live and existing:
         label = str(existing.get("label") or existing.get("id") or "").strip()
-    if is_live:
-        # Live always runs in the SE: every other scenario is compared with it.
-        st.session_state[enabled_key] = True
-    enabled_col.checkbox(
-        "Aktiv für Szenario-Explorer",
-        key=enabled_key,
-        disabled=is_live,
-        help=(
-            "Das Live-Szenario läuft im Szenario-Explorer immer, alle anderen werden mit ihm "
-            "verglichen."
-            if is_live
-            else "Deaktivierte Szenarien erscheinen nicht in der SE-Berechnung. "
-            "Änderungen machen vorhandene SE-Ergebnisse ungültig."
-        ),
-    )
+    # „Aktiv im Explorer“ has one writer: the overview row (scenario_editor_overview).
+    st.caption("Aktivierung für den Szenario-Explorer in der Übersicht oben.")
     return label
 
 
@@ -305,8 +297,8 @@ def _render_scenario_entity_picks(ctx: dict) -> dict:
 
 
 def _import_cap_grid_fee(picks: dict):
-    """Edibert grid fee of the picked house profile; ``None`` without profile or area."""
-    from house_config import edibert_tariffs as eb
+    """Earnie-TarEd grid fee of the picked house profile; ``None`` without profile or area."""
+    from house_config import tared_tariffs as eb
     from runtime_store.persist_paths import resolve_grid_fees_json_path
 
     profile = picks.get("selected_profile") or {}
@@ -318,7 +310,7 @@ def _import_cap_grid_fee(picks: dict):
 
 def _render_scenario_import_cap(ctx: dict, picks: dict) -> tuple[str, ...]:
     """Cap and margin for the capacity charge; returns the errors that stop saving."""
-    from house_config.edibert_tariffs import EdibertLoadError
+    from house_config.tared_tariffs import TaredLoadError
     from house_config.import_cap import (
         IMPORT_CAP_KEY,
         IMPORT_CAP_MARGIN_KEY,
@@ -339,8 +331,9 @@ def _render_scenario_import_cap(ctx: dict, picks: dict) -> tuple[str, ...]:
         placeholder="∞ (keine Grenze)",
         key=scoped_widget_key(session_scope, "scenario_import_cap"),
         help=(
-            "Für den Leistungspreis: Der Plan hält den Netzbezug je Viertelstunde unter dieser "
-            "Grenze. Leer = keine Grenze. Wirkt nur in Monaten mit Leistungspreis im Netzbereich. "
+            "Für das leistungsabhängige Netzentgelt: Der Plan hält den Netzbezug je "
+            "Viertelstunde unter dieser Grenze. Leer = keine Grenze. Wirkt nur in Monaten mit "
+            "leistungsabhängigem Netzentgelt im Netzbereich. "
             "Eine enge Grenze kann mehr kosten, als sie spart. "
             "Änderungen machen vorhandene SE-Ergebnisse ungültig."
         ),
@@ -372,8 +365,8 @@ def _render_scenario_import_cap(ctx: dict, picks: dict) -> tuple[str, ...]:
         return ()
     try:
         cap = parse_import_cap({IMPORT_CAP_KEY: cap_kw, IMPORT_CAP_MARGIN_KEY: margin_kw})
-        check = check_import_cap(cap, _import_cap_grid_fee(picks), date.today())
-    except (ValueError, EdibertLoadError) as exc:
+        check = check_import_cap(cap, _import_cap_grid_fee(picks), planning_now().date())
+    except (ValueError, TaredLoadError) as exc:
         st.error(str(exc))
         return (str(exc),)
     for error in check.errors:
@@ -381,6 +374,23 @@ def _render_scenario_import_cap(ctx: dict, picks: dict) -> tuple[str, ...]:
     for note in check.notes:
         st.info(note)
     return check.errors
+
+
+def user_fixed_price_blockers(
+    import_tariff_id: str | None,
+    export_tariff_id: str | None,
+    user_import_cent: float | None,
+    user_export_cent: float | None,
+) -> list[str]:
+    """Prices of *Eigener Festpreis* the user has not entered yet (the fields start empty)."""
+    from house_config.tariffs_store import is_user_fixed_tariff_id
+
+    blockers: list[str] = []
+    if is_user_fixed_tariff_id(import_tariff_id) and user_import_cent is None:
+        blockers.append("Bezugspreis des eigenen Festpreises fehlt")
+    if is_user_fixed_tariff_id(export_tariff_id) and user_export_cent is None:
+        blockers.append("Einspeisevergütung des eigenen Festpreises fehlt")
+    return blockers
 
 
 def _scenario_persist_payload(
@@ -406,6 +416,14 @@ def _scenario_persist_payload(
     user_import_cent, user_export_cent = _user_fixed_cents_from_session(
         session_scope, import_tariff_id, export_tariff_id
     )
+    missing_prices = user_fixed_price_blockers(
+        import_tariff_id, export_tariff_id, user_import_cent, user_export_cent
+    )
+    if missing_prices:
+        from ui.auto_persist import warn_not_saved
+
+        warn_not_saved("Szenario", missing_prices)
+        ready = False
     battery_picks = picks.get("battery_picks") or picks.get("battery_pick") or []
     if isinstance(battery_picks, str):
         battery_picks = [battery_picks]
@@ -457,9 +475,8 @@ def _scenario_persist_payload(
         {
             "id": save_id,
             "label": str(label or "").strip() or save_id,
-            "enabled": bool(
-                st.session_state.get(scoped_widget_key(session_scope, "scenario_enabled"), True)
-            ),
+            # Written by the overview row only; the form keeps what the file holds.
+            "enabled": template.get("enabled", True) is not False,
             "settings": settings,
         }
     )
@@ -501,11 +518,13 @@ def _render_missing_refs_notice(ctx: dict) -> None:
     existing = dict(ctx["existing"])
     existing["settings"] = drop_missing_refs(stored_settings, missing)
     try:
-        upsert_scenario(existing)
+        links_warning = upsert_scenario(existing)
     except ValueError as exc:
         st.error(str(exc))
         return
     flash("success", "Fehlende Verweise entfernt.")
+    if links_warning:
+        flash("warning", links_warning)
     st.rerun()
 
 
@@ -540,10 +559,15 @@ def _auto_persist_scenario(
 
     def _save_scenario() -> None:
         try:
-            upsert_scenario(payload)
+            links_warning = upsert_scenario(payload)
         except ValueError as exc:
             st.error(str(exc))
             raise PersistRejected() from exc
+        if links_warning:
+            if ctx["is_new"]:
+                flash("warning", links_warning)
+            else:
+                st.warning(links_warning)
         if ctx["is_new"]:
             st.session_state[_SESSION_SELECT_PENDING_KEY] = save_id
             st.rerun()
@@ -561,12 +585,35 @@ def _auto_persist_scenario(
         st.rerun()
 
 
+_DELETE_CONFIRM_KEY = "scenario_delete_confirm"
+
+
+def _confirm_scenario_delete(ctx: dict) -> bool:
+    """„Szenario entfernen …“ asks first; True once the user confirmed for this scenario."""
+    scenario_id = ctx["stable_scenario_id"]
+    if st.session_state.get(_DELETE_CONFIRM_KEY) != scenario_id:
+        if st.button("Szenario entfernen …", key="scenario_delete"):
+            st.session_state[_DELETE_CONFIRM_KEY] = scenario_id
+            st.rerun()
+        return False
+    label = str((ctx["existing"] or {}).get("label") or scenario_id)
+    st.warning(f"„{label}“ wirklich entfernen? Das lässt sich nicht rückgängig machen.")
+    yes_col, no_col, _rest = st.columns([1, 1, 3])
+    if no_col.button("Abbrechen", key="scenario_delete_cancel"):
+        st.session_state.pop(_DELETE_CONFIRM_KEY, None)
+        st.rerun()
+    if not yes_col.button("Entfernen", key="scenario_delete_confirm_yes", type="primary"):
+        return False
+    st.session_state.pop(_DELETE_CONFIRM_KEY, None)
+    return True
+
+
 def _render_scenario_delete_button(ctx: dict) -> None:
     if ctx["is_new"] or not ctx["stable_scenario_id"]:
         return
     if ctx["stable_scenario_id"] == ctx["live_id"]:
         return
-    if not st.button("Szenario entfernen", key="scenario_delete"):
+    if not _confirm_scenario_delete(ctx):
         return
     from ui.auto_persist import forget_persisted
 

@@ -6,7 +6,6 @@ zu Einspeisetarif, Rest zu Bezugspreis) im konfigurierten Empfehlungshorizont er
 """
 from __future__ import annotations
 
-import pandas as pd
 import streamlit as st
 
 import config
@@ -29,7 +28,7 @@ from runtime_store.live_display_loader import (
 )
 from ui.chart_colors import COLOR_COST_SAVINGS, COLOR_COST_SAVINGS_NEGATIVE
 from ui.help_hint import render_page_title_with_help
-from ui.number_format import decimal_separator, format_decimal, format_euro, format_general
+from ui.number_format import format_decimal, format_euro, format_general
 from ui.runtime_config import invalidate_live_optimization_cache
 from house_config.currency_display import active_units, display_label
 
@@ -41,7 +40,6 @@ _DEVICES_HELP = (
     "manueller Trigger, wenn kein Leistungsmerker vorhanden."
 )
 _DEFAULT_RUNTIME_H = 2.0
-_COST_COLUMN = "Kosten (€)"
 _DELTA_COLUMN = "Delta"
 _DELTA_EPS = 0.005
 
@@ -235,26 +233,12 @@ def _render_appliance(appliance: dict, matrix: list) -> None:
     _render_recommendation(appliance, matrix, power_kw, runtime_h)
 
 
-def _render_reserve_refill_caption(entry: dict, state: str) -> None:
-    from datetime import datetime, timezone
-
-    from runtime_store.powerstation_reserves import (
-        REFILL_DEADLINE_H,
-        refill_deadline_utc,
-    )
-
-    deadline = refill_deadline_utc(entry)
-    if state in ("empty", "charging") and deadline is not None:
-        remaining_h = (deadline - datetime.now(timezone.utc)).total_seconds() / 3600.0
+def _render_reserve_refill_caption(state: str) -> None:
+    if state in ("empty", "charging"):
         st.caption(
-            f"Nachladen bis **{deadline.astimezone().strftime('%d.%m. %H:%M')}** "
-            f"(max. {REFILL_DEADLINE_H:.0f} h, preisoptimal"
-            + (
-                f", noch ca. {format_decimal(max(0.0, remaining_h), 1)} h"
-                if remaining_h > 0
-                else ", Frist erreicht"
-            )
-            + ")."
+            "Nachladen preisoptimal vor dem nächsten Zeitraum, in dem sich die Reserve lohnt "
+            "(Strom aus der Batterie billiger als aus dem Netz). Ohne solchen Zeitraum im "
+            "Planungshorizont wird nicht nachgeladen."
         )
 
 
@@ -309,7 +293,7 @@ def _render_reserve_appliance(appliance: dict) -> None:
         f"Powerstation: `{ps_id}` · Ziel: **{format_decimal(target)} kWh** · "
         f"Vorrat: **{format_decimal(stored)} kWh** · Status: **{state}**"
     )
-    _render_reserve_refill_caption(entry, state)
+    _render_reserve_refill_caption(state)
     st.caption(
         "Trigger (ODER): digitales `consumer.<id>.sens_consumer_active` "
         "(Gerät läuft), Leistungs-Schwelle auf `sens_power_act`, "
@@ -571,36 +555,3 @@ def _render_cheapest_caption(rec: ApplianceRecommendation) -> None:
 
 def _stars_text(stars: int) -> str:
     return "★" * stars + "☆" * (STAR_MAX - stars)
-
-
-def _recommendation_dataframe(rec: ApplianceRecommendation) -> pd.DataFrame:
-    best_cost = rec.cheapest.cost_eur
-    return pd.DataFrame(
-        [
-            {
-                "Start": f"{option.start_datetime:%H:%M}",
-                "Güte": _stars_text(option.stars),
-                display_label(_COST_COLUMN): round(option.cost_eur, 2),
-                _DELTA_COLUMN: round(
-                    _delta_to_best_eur(option.cost_eur, best_cost), 2
-                ),
-            }
-            for option in rec.options
-        ]
-    )
-
-
-def _style_recommendation_dataframe(
-    rec: ApplianceRecommendation,
-) -> pd.io.formats.style.Styler:
-    df = _recommendation_dataframe(rec)
-
-    def _color_delta(val: float) -> str:
-        return _delta_cell_color(float(val))
-
-    decimal = decimal_separator()
-    return df.style.format(
-        {display_label(_COST_COLUMN): "{:.2f}", _DELTA_COLUMN: "{:+.2f}"}, decimal=decimal
-    ).map(
-        _color_delta, subset=[_DELTA_COLUMN]
-    )

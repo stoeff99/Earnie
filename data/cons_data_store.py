@@ -122,6 +122,27 @@ def trim_retention(df: pd.DataFrame, months: int | None = None) -> pd.DataFrame:
     return trimmed
 
 
+def _numeric_column(series: pd.Series, col: str) -> pd.Series:
+    """``series`` as numbers; a non-empty cell that is no number is a load error.
+
+    Empty cells stay empty here (the caller turns them into 0.0: a consumer column that
+    was added later has no values for the older hours).
+    """
+    numeric = pd.to_numeric(series, errors="coerce")
+    text = series.astype(str).str.strip()
+    bad = numeric.isna() & series.notna() & (text != "") & (text.str.lower() != "nan")
+    if bad.any():
+        sample = ", ".join(
+            f"{ts} = {series.loc[ts]!r}" for ts in list(series.index[bad])[:3]
+        )
+        raise ValueError(
+            f"cons_data: Spalte {col} enthält {int(bad.sum())} Wert(e), die keine Zahl sind "
+            f"(z. B. {sample}). Die Zeilen in der Datei korrigieren oder die Verbrauchsdaten "
+            "neu erzeugen."
+        )
+    return numeric
+
+
 def _normalize_cons_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
@@ -133,7 +154,7 @@ def _normalize_cons_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     elif not isinstance(df.index, pd.DatetimeIndex):
         raise ValueError("DataFrame braucht Spalte 'timestamp' oder DatetimeIndex.")
 
-    df = df.sort_index()
+    df = df.sort_index(kind="stable")
     df = df[~df.index.duplicated(keep="last")]
 
     for col in ("total_kw", "baseload_kw", "pv_kw"):
@@ -148,7 +169,7 @@ def _normalize_cons_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     flex_cols = [f"{cid}_kw" for cid in _consumer_column_ids()]
     numeric_cols = ["total_kw", "baseload_kw", "pv_kw", *flex_cols]
     for col in numeric_cols:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).round(3)
+        df[col] = _numeric_column(df[col], col).fillna(0.0).round(3)
 
     if "source" not in df.columns:
         df["source"] = SOURCE_SYNTHETIC
@@ -172,7 +193,37 @@ def load_cons_data(path: str | None = None) -> pd.DataFrame:
     return _normalize_cons_dataframe(df.set_index("timestamp"))
 
 
-def save_cons_data(df: pd.DataFrame, path: str | None = None, *, apply_retention: bool = True) -> str:
+def keep_measured_rows(synthetic: pd.DataFrame, existing: pd.DataFrame) -> pd.DataFrame:
+    """Synthetic rows from a new generation, with every non-synthetic row of ``existing``.
+
+    A regeneration after a house-profile change must not drop the measured history: a
+    measured (or Loxone) hour wins over the synthetic hour at the same timestamp.
+    """
+    if existing.empty:
+        return synthetic
+    kept = existing[existing["source"] != SOURCE_SYNTHETIC]
+    if kept.empty:
+        return synthetic
+    fresh = synthetic[~synthetic.index.isin(kept.index)]
+    return _normalize_cons_dataframe(pd.concat([fresh, kept]).sort_index())
+
+
+_CURRENT_FINGERPRINT = object()
+
+
+def save_cons_data(
+    df: pd.DataFrame,
+    path: str | None = None,
+    *,
+    apply_retention: bool = True,
+    synthesis_fingerprint: str | None | object = _CURRENT_FINGERPRINT,
+) -> str:
+    """Write cons_data and its meta.
+
+    ``synthesis_fingerprint`` is the house profile the synthetic rows were generated
+    from. Default: the current profile (a full generation). Appending measured hours
+    passes the stored value instead, so older synthetic rows stay detectable as stale.
+    """
     path = path or get_output_path()
     df = _normalize_cons_dataframe(df)
     if apply_retention:
@@ -198,7 +249,11 @@ def save_cons_data(df: pd.DataFrame, path: str | None = None, *, apply_retention
             "retention_months": get_retention_months(),
             "consumer_ids": expected_cons_data_consumer_ids()
             or _consumer_ids_from_dataframe(df),
-            "house_profile_fingerprint": current_cons_data_synthesis_fingerprint(),
+            "house_profile_fingerprint": (
+                current_cons_data_synthesis_fingerprint()
+                if synthesis_fingerprint is _CURRENT_FINGERPRINT
+                else synthesis_fingerprint
+            ),
             "date_range": {"min": str(df.index.min()), "max": str(df.index.max())},
             "row_count": len(df),
             "source_counts": df["source"].value_counts().to_dict() if not df.empty else {},
@@ -239,8 +294,25 @@ def append_measured_hours(
         merged = pd.concat([existing, incoming])
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
 
-    save_cons_data(merged, path)
+    save_cons_data(
+        merged,
+        path,
+        synthesis_fingerprint=_fingerprint_after_measured_append(merged, path),
+    )
     return merged
+
+
+def _fingerprint_after_measured_append(merged: pd.DataFrame, path: str) -> str | None | object:
+    """Fingerprint for the meta after a measured append.
+
+    Measured rows do not depend on the house profile: without synthetic rows the
+    current fingerprint applies. With synthetic rows the stored one stays (None
+    without meta), so a changed house profile still reports ``profile_mismatch``.
+    """
+    if not (merged["source"] == SOURCE_SYNTHETIC).any():
+        return _CURRENT_FINGERPRINT
+    meta = load_cons_data_meta(path)
+    return meta.get("house_profile_fingerprint") if meta else None
 
 
 def build_hour_row_from_measurements(

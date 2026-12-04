@@ -14,7 +14,7 @@ from integrations import ehal_live
 from integrations import ev_assignment_live
 from integrations.loxone_comm_trace import serialize_write_records
 from data import profile_manager, consumer_targets, pv_tuner, cons_data_store, live_consumption, pv_forecast
-from data.edibert_live_market import fetch_live_day_ahead_prices
+from data.tared_live_market import fetch_live_day_ahead_prices
 from data.feed_in_prices import k_push_act_for_matrix_row
 from runtime_store import run_state, optimization_history
 from runtime_store import cycle_recorder
@@ -29,18 +29,22 @@ from runtime_store import cycle_duration_stats
 from runtime_store.cycle_timing import CycleTimer
 from optimizer.live_cycle_scope import live_cycle_scope
 from optimizer.cbc_solver import begin_solve_log, take_solve_log
+from optimizer.milp import HEAT_STORE_PLANNED_KEY, HORIZON_SCHEDULE_KEY
+from optimizer.sim_baseline import plan_battery_limits
 from runtime_store.live_display_loader import serialize_planning_window
 from runtime_store.single_instance import SingleInstanceError, ensure_single_instance
 from optimizer import schedule as optimization_schedule
 from optimizer.thermal_targets import (
     collect_thermal_observability,
     thermal_horizon_hours_from_slots,
+    thermal_rc_horizon_hours,
 )
 from optimizer.thermal_live_store import collect_heat_storage_observability
 from optimizer.start_scheduler import (
     LEAD_MAX_SEC,
     decide_lead,
     early_start_enabled,
+    missed_slot_start,
     next_regular_start,
 )
 from optimizer.run_trigger import (
@@ -129,8 +133,9 @@ def _record_month_peak(closed: dict) -> None:
     from runtime_store import capacity_peak_store, import_cap_report_store
 
     try:
-        slot = datetime.fromisoformat(str(closed["interval_start"]))
-        before = capacity_peak_store.month_peak(f"{slot:%Y-%m}")
+        before = capacity_peak_store.month_peak(
+            capacity_peak_store.planning_month(closed["interval_start"])
+        )
         capacity_peak_store.record_closed_interval(closed)
     except Exception as exc:  # noqa: BLE001 — the cycle must still plan and write
         logger.warning("capacity_peak_store: %s not recorded: %s", closed.get("interval_start"), exc)
@@ -187,6 +192,37 @@ def _daemon_wait_poll() -> None:
         from runtime_store.shadow.hooks import maybe_flush_after_sampler
 
         maybe_flush_after_sampler()
+        _observe_idle_drain()
+
+
+def _observe_idle_drain() -> None:
+    """Feed the new sample to the idle-drain learner (Reserve P4; suggestion only)."""
+    from integrations.ehal_live_ess_min_soc import held_device_min_soc_pct
+    from runtime_store import idle_drain_learner
+
+    try:
+        idle_drain_learner.observe_latest_live_sample(
+            config.get_battery_params_list(), device_min_soc_pct=held_device_min_soc_pct()
+        )
+    except Exception as exc:  # noqa: BLE001 — never break the wait loop (as the sampler tick)
+        logger.warning("idle_drain_learner: observe failed: %s", exc)
+
+
+def _reserve_release_wait_poll(*, wait_sec: float, run_estimate_sec: float):
+    """``on_poll`` for the wait between regular runs: sampler + reserve release (Reserve P1)."""
+    from optimizer.powerstation_live import (
+        WaitReadErrors,
+        release_virtual_reserves_on_appliance_start,
+    )
+    from optimizer.run_trigger import reserve_release_poll
+
+    # One warning per failing read source and wait (no 30-s log flood, no silent outage).
+    read_errors = WaitReadErrors()
+    return reserve_release_poll(
+        base_poll=_daemon_wait_poll,
+        check_release=lambda: bool(release_virtual_reserves_on_appliance_start(read_errors)),
+        wake_until=time.monotonic() + float(wait_sec) - float(run_estimate_sec),
+    )
 
 
 def _wait_after_aborted_cycle() -> str:
@@ -290,14 +326,6 @@ def _apply_live_battery_buffer(
     return apply_buffer_to_battery_params(battery_params, since)
 
 
-def _buffer_chart_battery_params(battery_params):
-    """The live plan's battery params for the chart when a buffer is active, else ``None``."""
-    from optimizer.battery_buffer import FLOOR_KEY
-
-    batteries = battery_params if isinstance(battery_params, list) else [battery_params]
-    return battery_params if any(FLOOR_KEY in b for b in batteries) else None
-
-
 def _live_buffer_release(battery_params, mode: int, current_soc: float, matrix: list[dict]):
     """Buffer release for this slot (single battery), logged; ``None`` without one."""
     from optimizer.battery_buffer import buffer_release
@@ -382,6 +410,42 @@ def _read_pv_delta(out_of_band: bool) -> float:
     return pv_delta
 
 
+def _save_no_plan_snapshot(
+    run_payload: dict,
+    current_soc: float,
+    optimization_matrix: list,
+    planning_window,
+    *,
+    reason: str = live_optimization_debug.NO_PLAN_AUTOMATIK,
+) -> None:
+    """Chart 1 of a cycle without a chart plan: replace the last plan by "kein Plan".
+
+    ``reason``: ``NO_PLAN_AUTOMATIK`` (no optimal solve) or ``NO_PLAN_FORECAST_FAILED``
+    (plan sent, but its chart / forecast simulation failed).
+    """
+    try:
+        live_optimization_debug.save_debug_snapshot(
+            live_optimization_debug.build_no_plan_payload(
+                reason=reason,
+                initial_soc=float(current_soc),
+                main_state=run_payload,
+                quarter_hour_slot=optimization_schedule.quarter_hour_slot_key(),
+                planning_matrix=optimization_matrix,
+                planning_window=serialize_planning_window(planning_window),
+            )
+        )
+        logger.info(
+            "live_optimization_debug: Anzeige-Snapshot gespeichert (%s).",
+            live_optimization_debug.NO_PLAN_FORECAST_FAILED_LABEL
+            if reason == live_optimization_debug.NO_PLAN_FORECAST_FAILED
+            else live_optimization_debug.NO_PLAN_LABEL,
+        )
+    except Exception as exc:  # noqa: BLE001 — the cycle has already written its setpoints
+        logger.warning(
+            "live_optimization_debug: Snapshot konnte nicht gespeichert werden: %s", exc
+        )
+
+
 def _save_import_cap_report(report: dict | None) -> None:
     """Latest plan's cap report for the Monitor page; a failure is logged, never fatal."""
     from runtime_store import import_cap_report_store
@@ -414,6 +478,34 @@ def _save_import_cap_report(report: dict | None) -> None:
             first["limit_kw"],
             first["cause"],
         )
+
+
+def _plan_device_min_soc(
+    battery_params: dict | list[dict],
+    active_reserves: list[dict],
+    current_soc: float,
+    telemetry: dict | None,
+):
+    """``set_ess_min_soc`` decision of this cycle and the battery params marked with it.
+
+    Not in silent / shadow mode (``plan_cycle`` returns ``None`` there: nothing is written,
+    the old reserve hold applies). A failure here is logged as an error and the cycle runs with
+    the old reserve hold (Entladesperre / discharge cap) — the device keeps its last value.
+    """
+    from integrations.ehal_live_ess_min_soc import plan_cycle
+    from optimizer.ess_min_soc import apply_device_min_soc
+
+    try:
+        cycle = plan_cycle(battery_params, active_reserves, current_soc, telemetry=telemetry)
+    except Exception:
+        logger.exception(
+            "set_ess_min_soc: Entscheidung fehlgeschlagen — dieser Zyklus hält die Reserve "
+            "per Entladesperre / Entladegrenze, das Gerät behält seinen letzten Wert."
+        )
+        return None, battery_params
+    if cycle is None:
+        return None, battery_params
+    return cycle, apply_device_min_soc(battery_params, cycle.held_pct)
 
 
 def _main_cycle(
@@ -509,6 +601,7 @@ def _main_cycle(
         cycle_duration_stats.set_horizon_slots(len(optimization_matrix))
         pv_api_status = pv_forecast.get_api_status()
         pv_forecast_sources = pv_api_status["source_by_system"]
+        pv_forecast_primary = pv_api_status["primary_source"]
         if pv_api_status["retry_at"]:
             logger.warning(
                 "forecast.solar Rate-Limit (HTTP 429): Nächster API-Aufruf erlaubt ab %s "
@@ -517,11 +610,12 @@ def _main_cycle(
                 pv_api_status["source"],
                 "ja" if pv_api_status["cache_available"] else "nein",
             )
-        if pv_api_status["open_meteo_systems"]:
+        if pv_api_status["substituted_systems"]:
             logger.warning(
-                "PV-Prognose aus Open-Meteo statt forecast.solar für: %s "
-                "(keine forecast.solar-Daten, PV-Quelle: %s).",
-                ", ".join(pv_api_status["open_meteo_systems"]),
+                "PV-Prognose aus der Ersatzquelle statt %s für: %s "
+                "(Hauptquelle ohne Daten, forecast.solar-Abruf: %s).",
+                pv_forecast_primary,
+                ", ".join(pv_api_status["substituted_systems"]),
                 pv_api_status["source"],
             )
         from data.planning_window import sunrise_anchor_slot_index
@@ -572,14 +666,27 @@ def _main_cycle(
                     reject_reason,
                 )
 
+    from data import pv_snow
+
+    pv_snow_log = pv_snow.run_daemon_check(optimization_matrix)
 
     reported_soc = float(current_soc)
-    prev_logged_soc = optimization_history.latest_logged_soc_percent()
+    history_rows: list = []
+    try:
+        prev_logged_soc = optimization_history.latest_logged_soc_percent()
+        if prev_logged_soc is not None:
+            history_rows = optimization_history._sorted_history_rows(
+                optimization_history._load_jsonl_history()
+            )
+    except OSError as exc:
+        # The cycle still plans with the reported SoC; only the plausibility check is lost.
+        logger.warning(
+            "SoC-Plausibilität entfällt in diesem Zyklus: %s",
+            exc,
+        )
+        prev_logged_soc = None
     if prev_logged_soc is not None:
         battery_kw = float(live_power["battery"]) if live_power else 0.0
-        history_rows = optimization_history._sorted_history_rows(
-            optimization_history._load_jsonl_history()
-        )
         history_raw = [
             (row.get("_raw") or row)
             for row in history_rows
@@ -664,7 +771,8 @@ def _main_cycle(
         live_consumers,
         active_targets_kwh=targets,
         baseline_targets_kwh=baseline_targets,
-        horizon=thermal_horizon,
+        # Same hours as the pool's RC target and Live store: one memoized plan per cycle.
+        horizon=thermal_rc_horizon_hours(optimization_matrix),
     )
     thermal_observability.extend(
         collect_heat_storage_observability(
@@ -690,7 +798,7 @@ def _main_cycle(
         _band_max = _rc.get("band_max")
         logger.info(
             "Thermisch %s (mode=%s): aktiv %.2f kWh, thermisch %.2f kWh, Delta %+.2f kWh, "
-            "Heizstunden %s, Ist %s °C, Band %s–%s °C%s",
+            "Heizstunden %s, Ist %s °C, Band %s–%s °C%s%s",
             item["consumer_id"],
             item.get("mode"),
             item.get("active_target_kwh", 0.0),
@@ -700,6 +808,12 @@ def _main_cycle(
             "n/a" if _ist_c is None else f"{float(_ist_c):.1f}",
             "n/a" if _band_min is None else f"{float(_band_min):.1f}",
             "n/a" if _band_max is None else f"{float(_band_max):.1f}",
+            (
+                f", T_low {float(_rc['temp_low']):.1f} °C (Schichtung "
+                f"{float(_rc.get('stratification_k') or 0.0):.1f} K)"
+                if _rc.get("temp_low") is not None
+                else ""
+            ),
             (
                 f", historical {item['baseline_target_kwh']:.2f} kWh"
                 if item.get("baseline_target_kwh") is not None
@@ -799,6 +913,7 @@ def _main_cycle(
             physical_charge_setpoints_kw,
             planned_powerstation_loxone_sent,
             sync_triggers_from_telemetry,
+            update_reserve_fill_basis,
             write_cycle_powerstation_setpoints,
         )
         from optimizer.powerstation_standby import (
@@ -813,11 +928,14 @@ def _main_cycle(
         # Re-load after trigger updates so MILP sees discharging state.
         active_reserves = load_active_reserves()
         cycle_recorder.record_active_reserves(recorder_token, active_reserves)
-        battery_params = apply_reserves_to_battery_params(
-            battery_params, active_reserves, current_soc=float(current_soc)
-        )
+        battery_params = apply_reserves_to_battery_params(battery_params, active_reserves)
         battery_params = ehal_live.filter_planning_batteries_with_soc(
             battery_params, current_soc_by_id
+        )
+        # Device minimum SoC (set_ess_min_soc): decided before the solve, so the plan knows
+        # which floor the device holds (design ess-min-soc-reserve-hold).
+        min_soc_cycle, battery_params = _plan_device_min_soc(
+            battery_params, active_reserves, float(current_soc), telemetry_for_export
         )
         standby_packs = load_standby_packs(telemetry=telemetry_for_export)
         standby_plans = plan_standby_horizon(
@@ -926,11 +1044,28 @@ def _main_cycle(
             dt_h=DEFAULT_DT_H,
             reserves=active_reserves,
         )
+        from optimizer.ess_min_soc import hold_mode_with_device_floor
+
+        # A hold at the device's own minimum SoC goes out as Automatik: the inverter sleeps there.
+        (mode, target_power, target_soc), hold_converted = hold_mode_with_device_floor(
+            (mode, target_power, target_soc),
+            soc_reading=float(current_soc),
+            battery_params=battery_params,
+            matrix=optimization_matrix,
+            dt_h=DEFAULT_DT_H,
+        )
+        if hold_converted:
+            logger.info(
+                "Entladesperre am Geräte-Min-SoC → Automatik (set_ess_min_soc hält die Reserve)"
+            )
         from optimizer.powerstation_reserve import reserve_floor_discharge_cap_kw
 
         # Automatik must not drain the virtual reserve within the slot (refill ping-pong).
         automatik_discharge_cap = reserve_floor_discharge_cap_kw(
-            battery_params, float(current_soc), dt_h=DEFAULT_DT_H
+            battery_params,
+            float(current_soc),
+            dt_h=DEFAULT_DT_H,
+            matrix=optimization_matrix,
         )
         if automatik_discharge_cap is not None and mode == 0:
             logger.info(
@@ -940,6 +1075,19 @@ def _main_cycle(
         if plan_discharge_cap is not None and release is None:
             _log_plan_discharge_cap(plan_discharge_cap, milp_plan, optimization_matrix)
         automatik_discharge_cap = lowest_cap_kw(automatik_discharge_cap, plan_discharge_cap)
+        # Import cap: Automatik follows the plan's partial discharge instead of the whole deficit.
+        import_cap_discharge = optimizer.import_cap_discharge_cap_kw(
+            milp_plan or {},
+            optimization_matrix[0],
+            sum(consumer_powers.values()),
+            primary_battery,
+        )
+        if import_cap_discharge is not None and mode == 0:
+            logger.info(
+                "Automatik discharge limit capped at %.2f kW (import cap plan)",
+                import_cap_discharge,
+            )
+            automatik_discharge_cap = lowest_cap_kw(automatik_discharge_cap, import_cap_discharge)
         reserve_charges = physical_charge_setpoints_kw(active_reserves)
         standby_sources, standby_charges = live_source_and_charge(standby_plans, slot=0)
         # Hard clamp to effective pack max (HK ∩ live) — never write above resolve.
@@ -995,7 +1143,12 @@ def _main_cycle(
                 telemetry=telemetry_for_export,
                 automatik_discharge_cap_kw=automatik_discharge_cap,
                 target_soc=target_soc,
+                min_soc_pct=min_soc_cycle.write_pct if min_soc_cycle else None,
             )
+            if min_soc_cycle is not None:
+                from integrations.ehal_live_ess_min_soc import finish_from_ha_records
+
+                finish_from_ha_records(min_soc_cycle, ess_records)
             logger.info("Sende EHAL EVCS-Maxstrom an %s...", backend)
             err_evcs, evcs_records = ehal_live.write_evcs_max_current_from_consumers(
                 consumer_powers, charging_contexts, consumer_pv_follow
@@ -1043,6 +1196,12 @@ def _main_cycle(
                     config.get_battery_params(), telemetry=telemetry_for_export
                 ),
             )
+            if min_soc_cycle is not None:
+                from integrations.ehal_live_ess_min_soc import publish_loxone
+
+                min_soc_rows = publish_loxone(min_soc_cycle)
+            else:
+                min_soc_rows = []
             logger.info("📤 Sende flexible Verbraucher-Sollwerte an Loxone...")
             flex_writes = ehal_live.write_flexible_consumer_states(
                 consumer_powers,
@@ -1061,7 +1220,13 @@ def _main_cycle(
             _err_unassigned, unassigned_rows = ev_assignment_live.write_unassigned_wallboxes()
             loxone_writes = serialize_write_records(
                 list(huawei_writes) + list(flex_writes) + list(powerstation_writes)
-            ) + list(inv_rows) + list(unassigned_rows)
+            ) + list(inv_rows) + list(unassigned_rows) + list(min_soc_rows)
+
+        # Reserve P2: keep the fill price of a held reserve for the next re-plan. After the
+        # setpoint writes: a failure here must not leave the slot without control.
+        update_reserve_fill_basis(
+            battery_params, optimization_matrix, active_reserves, dt_h=DEFAULT_DT_H
+        )
 
         if live_power is None:
             live_power = ehal_live.read_live_power_kw()
@@ -1132,35 +1297,54 @@ def _main_cycle(
 
     savings_snapshot = None
     savings_info = None
+    # Chart 1 and the forecast show the plan that was sent (no own solve). The Automatik
+    # fallback without an optimal solve has none: no chart plan, no forecast, no other solve.
+    horizon_schedule = (
+        milp_plan.get(HORIZON_SCHEDULE_KEY) if isinstance(milp_plan, dict) else None
+    )
     with timing.phase("savings"):
-        try:
-            savings_info = optimizer.calculate_optimization_savings(
-                optimization_matrix,
-                float(current_soc),
-                consumer_daily_targets_kwh=targets,
-                sunrise_soc_min_index=sunrise_soc_min_index,
-                filter_contexts=filter_contexts,
-                consumers=live_consumers,
-                current_soc_by_id=current_soc_by_id or None,
-                baseline_initial_soc=savings_ledger_daemon.planning_shadow_soc(closed_interval),
-                optimized_battery_params=_buffer_chart_battery_params(battery_params),
+        if horizon_schedule is None:
+            logger.warning(
+                "Chart 1 / Ersparnis-Prognose: %s — kein Ersatz-Solve.",
+                live_optimization_debug.NO_PLAN_LABEL,
             )
-            savings_snapshot = optimizer.build_savings_snapshot(savings_info)
-            from house_config.currency_display import active_units, display_label
+        else:
+            try:
+                savings_info = optimizer.calculate_optimization_savings(
+                    optimization_matrix,
+                    float(current_soc),
+                    consumer_daily_targets_kwh=targets,
+                    sunrise_soc_min_index=sunrise_soc_min_index,
+                    filter_contexts=filter_contexts,
+                    consumers=live_consumers,
+                    current_soc_by_id=current_soc_by_id or None,
+                    baseline_initial_soc=savings_ledger_daemon.planning_shadow_soc(
+                        closed_interval
+                    ),
+                    horizon_schedule=horizon_schedule,
+                    horizon_targets_kwh=consumer_remaining,
+                    charging_contexts=charging_contexts,
+                    # The plan's batteries: live limits and reserves bind the baselines too.
+                    battery_params=battery_params,
+                    # Store-planned heat pumps: BL Ziel delivers the plan's energy.
+                    plan_energy_ids=milp_plan.get(HEAT_STORE_PLANNED_KEY, ()),
+                )
+                savings_snapshot = optimizer.build_savings_snapshot(savings_info)
+                from house_config.currency_display import active_units, display_label
 
-            logger.info(
-                display_label(
-                    "Prognostizierte Ersparnis (%d h): %.3f € vs BL Ziel "
-                    "(%.3f € optimiert / %.3f € BL Ziel)",
-                    active_units(),
-                ),
-                len(optimization_matrix),
-                savings_snapshot["savings_matched_euro"],
-                savings_snapshot["optimized_cost_euro"],
-                savings_snapshot["matched_baseline_cost_euro"],
-            )
-        except Exception as exc:
-            logger.warning("Einsparungs-Prognose konnte nicht berechnet werden: %s", exc)
+                logger.info(
+                    display_label(
+                        "Prognostizierte Ersparnis (%d h): %.3f € vs BL Ziel "
+                        "(%.3f € optimiert / %.3f € BL Ziel)",
+                        active_units(),
+                    ),
+                    len(optimization_matrix),
+                    savings_snapshot["savings_matched_euro"],
+                    savings_snapshot["optimized_cost_euro"],
+                    savings_snapshot["matched_baseline_cost_euro"],
+                )
+            except Exception as exc:
+                logger.warning("Einsparungs-Prognose konnte nicht berechnet werden: %s", exc)
 
     with timing.phase("persist"):
         if not out_of_band:
@@ -1207,6 +1391,17 @@ def _main_cycle(
                 for ess_id, soc in (current_soc_by_id or {}).items()
             }
             soc_percent_by_ess.update(load_virtual_soc_by_id())
+            # Savings ledger v4: the shadow plant books this slot under the plan battery's
+            # limits. Without a plant battery (house batteries with different control modes)
+            # the entry carries no limits; the cycle is still saved and logged.
+            shadow_battery_limits = None
+            try:
+                shadow_battery_limits = plan_battery_limits(battery_params)
+            except ValueError as exc:
+                logger.warning(
+                    "run_state: shadow_battery_limits nicht berechenbar, Eintrag ohne Limits: %s",
+                    exc,
+                )
 
             run_payload = {
                 "source": "main.py",
@@ -1234,6 +1429,8 @@ def _main_cycle(
                 ),
                 "forecast_pv_kw": round(pv_forecast_kw_for_log, 3),
                 "pv_forecast_sources": pv_forecast_sources,
+                "pv_forecast_primary": pv_forecast_primary,
+                **({"pv_snow": pv_snow_log} if pv_snow_log else {}),
                 "forecast_consumption_kw": round(
                     float(optimization_matrix[0]["expected_p_act"]), 3
                 ),
@@ -1267,14 +1464,24 @@ def _main_cycle(
                 "closed_interval": closed_interval,
                 "current_hour": int(current_hour),
             }
+            if shadow_battery_limits is not None:
+                run_payload["shadow_battery_limits"] = shadow_battery_limits
             if consumption_snapshot is not None:
                 power_interval_sampler.note_decision_sample(
                     consumption_snapshot,
                     soc_percent=float(current_soc),
                     soc_percent_by_ess=current_soc_by_id or None,
                 )
-            run_state.save_run_state(run_payload)
-            if run_payload.get("success"):
+            # A failed save must not skip the display snapshot below: without it Chart 1
+            # would keep the previous cycle's plan as the current one.
+            run_state_saved = False
+            try:
+                run_state.save_run_state(run_payload)
+                run_state_saved = True
+                logger.info("run_state: Durchlauf in optimizer_run_state.json gespeichert.")
+            except Exception as exc:
+                logger.warning("run_state: Zustand konnte nicht gespeichert werden: %s", exc)
+            if run_state_saved and run_payload.get("success"):
                 from runtime_store.usage_ping import note_live_cycle_success
 
                 note_live_cycle_success()
@@ -1312,15 +1519,37 @@ def _main_cycle(
                         "live_optimization_debug: Snapshot konnte nicht gespeichert werden: %s",
                         exc,
                     )
+                    # Same as a failed forecast: the previous cycle's plan must not stay
+                    # in Chart 1 as the current one.
+                    _save_no_plan_snapshot(
+                        run_payload,
+                        current_soc,
+                        optimization_matrix,
+                        planning_window,
+                        reason=live_optimization_debug.NO_PLAN_FORECAST_FAILED,
+                    )
+            elif horizon_schedule is None:
+                _save_no_plan_snapshot(
+                    run_payload, current_soc, optimization_matrix, planning_window
+                )
+            else:
+                # The plan was sent but its chart / forecast simulation failed: without a
+                # snapshot Chart 1 would keep showing the previous cycle's plan as current.
+                _save_no_plan_snapshot(
+                    run_payload,
+                    current_soc,
+                    optimization_matrix,
+                    planning_window,
+                    reason=live_optimization_debug.NO_PLAN_FORECAST_FAILED,
+                )
             try:
                 optimization_history.append_production_run(run_payload)
             except OSError as exc:
                 logger.warning("optimization_history: Anhängen fehlgeschlagen: %s", exc)
             # Savings ledger (Ledger P5): books the slot closed by this cycle; never raises.
             savings_ledger_daemon.on_cycle(closed_interval, run_payload)
-            logger.info("run_state: Durchlauf in optimizer_run_state.json gespeichert.")
         except Exception as e:
-            logger.warning("run_state: Zustand konnte nicht gespeichert werden: %s", e)
+            logger.warning("Durchlauf konnte nicht vollständig gespeichert werden: %s", e)
 
         cap_report = milp_plan.get("import_cap_report") if isinstance(milp_plan, dict) else None
         _save_import_cap_report(cap_report)
@@ -1508,6 +1737,7 @@ if __name__ == "__main__":
                 + timedelta(minutes=optimization_schedule.QUARTER_HOUR_MINUTES)
             ):
                 cycle_tick = None
+            cycle_started_at, cycle_trigger = datetime.now(), next_trigger
             completed = main(
                 run_trigger=next_trigger,
                 woke_at=cycle_woke_at,
@@ -1525,10 +1755,10 @@ if __name__ == "__main__":
 
             spawn_maybe_send_ping()
 
+            stats_records = cycle_duration_stats.load_records()
+            stats_platform = cycle_duration_stats.platform_info()["id"]
             decision = decide_lead(
-                cycle_duration_stats.load_records(),
-                platform=cycle_duration_stats.platform_info()["id"],
-                enabled=early_start_on,
+                stats_records, platform=stats_platform, enabled=early_start_on
             )
             if decision.capped and not lead_was_capped:
                 logger.warning(
@@ -1540,6 +1770,19 @@ if __name__ == "__main__":
                 )
             lead_was_capped = decision.capped
             now = datetime.now()
+            missed = missed_slot_start(cycle_started_at, cycle_tick, now)
+            if missed is not None:
+                # E.g. a reserve release run (P1) started shortly before the tick and ended
+                # after it: the current slot gets its own plan now, not a quarter hour late.
+                logger.warning(
+                    "Lauf (%s, Start %s) endete nach dem Takt %s — regulärer Lauf für den "
+                    "laufenden Slot startet sofort.",
+                    cycle_trigger,
+                    cycle_started_at.strftime("%H:%M:%S"),
+                    missed.strftime("%H:%M"),
+                )
+                woke_at = now
+                continue
             next_tick, start_at = next_regular_start(now, decision.lead_sec)
             _prefetch_for_next_cycle(next_tick, start_at)
             now = datetime.now()
@@ -1561,9 +1804,20 @@ if __name__ == "__main__":
                     start_at.strftime("%H:%M:%S"),
                     wait_sec,
                 )
+            # Reserve P1: no release wake when the regular run starts within its
+            # expected run time anyway (the lead; also measured with early start off).
+            run_estimate_sec = (
+                decision.lead_sec
+                if early_start_on
+                else decide_lead(
+                    stats_records, platform=stats_platform, enabled=True
+                ).lead_sec
+            )
             early = wait_until_next_run(
                 total_wait_sec=wait_sec,
-                on_poll=_daemon_wait_poll,
+                on_poll=_reserve_release_wait_poll(
+                    wait_sec=wait_sec, run_estimate_sec=run_estimate_sec
+                ),
             )
             woke_at = datetime.now()
             next_trigger = resolve_next_trigger(

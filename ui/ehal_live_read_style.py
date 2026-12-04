@@ -121,11 +121,14 @@ def inactive_consumer_read_ids() -> frozenset[str]:
     received but non-activated value is never used.
     """
     from ehal.signal_catalog import iter_catalog_entries
+    from runtime_store.ehal_setup import active_ehal_backend
     from ui.house_config_io import _load_components_document, load_house_profiles
 
     return frozenset(
         entry.ehal_id
-        for entry in iter_catalog_entries(load_house_profiles(), _load_components_document())
+        for entry in iter_catalog_entries(
+            load_house_profiles(), _load_components_document(), backend=active_ehal_backend()
+        )
         if entry.component_kind == "consumer"
         and entry.direction == "read"
         and not entry.is_activated

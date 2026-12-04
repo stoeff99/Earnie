@@ -26,20 +26,23 @@ dependencies = [
     # Optional MQTT carrier for the EHAL push contract (integrations/ehal_mqtt.py).
     "paho-mqtt>=2.1,<3",
     "PyYAML>=6.0",
-    # Tariff library (separate repo, PolyForm Noncommercial); pinned git tag, decision: docs/dev/edibert-integration.md.
-    # Source archive, so wheel-only installs need --no-binary=edibert.
-    "edibert[ui] @ https://github.com/JochenTCC/Edibert/archive/refs/tags/v0.1.15.zip",
-    # Holiday regions for the house profile (same calendar Edibert prices with; Edibert P1).
+    # Tariff library (separate repo, PolyForm Noncommercial); pinned git tag, decision: docs/dev/tared-integration.md.
+    # Source archive, so wheel-only installs need --no-binary=earnie-tared.
+    "earnie-tared[ui] @ https://github.com/JochenTCC/Earnie-TarEd/archive/refs/tags/v0.1.19.zip",
+    # Holiday regions for the house profile (same calendar Earnie-TarEd prices with; Earnie-TarEd P1).
     "holidays>=0.90",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
+    "pytest>=8.2.0",
     "pytest-cov>=4.0.0",
     "pytest-xdist>=3.5.0",
     "vulture>=2.11",
     "pytest-deadfixtures>=2.2.1",
+    # Cognitive complexity as SonarCloud python:S3776 counts it
+    # (scripts/check_cognitive_complexity.py, skill quality-gate).
+    "complexipy>=9.0",
     # EarlyStart equivalence test: freezes the wall clock globally, with the local
     # time zone (freezegun cannot). Its native extension is unsigned, so Windows
     # Smart App Control may block it: the test then skips (importorskip) and the

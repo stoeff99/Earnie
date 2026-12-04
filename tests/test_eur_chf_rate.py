@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from data.edibert_slot_prices import import_cents, pricing_reference
+from data.tared_slot_prices import import_cents, pricing_reference
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG = str(REPO_ROOT / "share" / "config" / "tariffs.json")
@@ -47,9 +47,9 @@ def test_rate_leaves_fixed_chf_tariff_untouched():
 
 
 def test_missing_rate_warns_once(caplog):
-    from data import edibert_slot_prices
+    from data import tared_slot_prices
 
-    edibert_slot_prices._LOGGED_WARNINGS.discard((EKZ_SPOT, "eur_chf_rate"))
+    tared_slot_prices._LOGGED_WARNINGS.discard((EKZ_SPOT, "eur_chf_rate"))
     _cents(EKZ_SPOT, {"land": "CH"}, [10.0] * 4)
     _cents(EKZ_SPOT, {"land": "CH"}, [10.0] * 4)
     assert caplog.text.count("Wechselkurs EUR → CHF") == 1

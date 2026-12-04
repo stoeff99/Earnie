@@ -5,8 +5,15 @@ import streamlit as st
 import pandas as pd
 
 from data import consumer_targets, live_consumption, profile_manager
-from data.edibert_live_market import fetch_live_day_ahead_prices
+from data.tared_live_market import fetch_live_day_ahead_prices
 from runtime_store import main_daemon, run_state, savings_ledger_store
+from runtime_store.live_optimization_debug import (
+    NO_PLAN_AUTOMATIK,
+    NO_PLAN_FORECAST_FAILED,
+    NO_PLAN_FORECAST_FAILED_LABEL,
+    NO_PLAN_LABEL,
+    snapshot_no_plan,
+)
 from runtime_store.live_display_loader import (
     load_live_display_snapshot,
     snapshot_completed_at,
@@ -39,6 +46,32 @@ from ui.simulation_results import (
 
 SESSION_OPT_IN_SIMULATION = "live_opt_in_simulation_confirmed"
 SESSION_SNAPSHOT_CACHE_KEY = "live_display_snapshot_cache_key"
+# Reason (``NO_PLAN_*``) while the last main.py cycle has no chart plan: Chart 1 says so.
+SESSION_LIVE_NO_PLAN = "live_display_no_plan"
+NO_PLAN_NOTICE = (
+    f"Chart 1: **{NO_PLAN_LABEL}** — der letzte main.py-Lauf fand keinen optimalen Plan "
+    "und hat die Batterie auf Automatik gestellt. Es gibt für diesen Lauf keinen Plan "
+    "und keine Ersparnis-Prognose."
+)
+NO_PLAN_FORECAST_FAILED_NOTICE = (
+    f"Chart 1: **{NO_PLAN_FORECAST_FAILED_LABEL}** — der letzte main.py-Lauf hat einen "
+    "Plan berechnet, aber Chart 1 und die Ersparnis-Prognose dazu konnten nicht erstellt "
+    "werden (Ursache im Log: „Einsparungs-Prognose konnte nicht berechnet werden“ oder "
+    "„Snapshot konnte nicht gespeichert werden“). Der Plan des vorherigen Laufs wird nicht "
+    "angezeigt."
+)
+
+
+def _no_plan_notice(reason: str) -> str:
+    if reason == NO_PLAN_FORECAST_FAILED:
+        return NO_PLAN_FORECAST_FAILED_NOTICE
+    if reason == NO_PLAN_AUTOMATIK:
+        return NO_PLAN_NOTICE
+    # A reason this page does not know: name it instead of guessing a cause.
+    return (
+        f"Chart 1: **kein Plan** — der letzte main.py-Lauf meldet den unbekannten Grund "
+        f"„{reason}“. Es gibt für diesen Lauf keinen Plan und keine Ersparnis-Prognose."
+    )
 
 
 def _render_main_py_sync_notice(
@@ -80,6 +113,12 @@ def _snapshot_cache_key(
 
 
 def _store_bundle_from_snapshot(snapshot: dict) -> bool:
+    no_plan = snapshot_no_plan(snapshot)
+    if no_plan:
+        st.session_state.pop(SESSION_LIVE_DISPLAY_BUNDLE, None)
+        st.session_state[SESSION_LIVE_NO_PLAN] = no_plan
+        return True
+    st.session_state.pop(SESSION_LIVE_NO_PLAN, None)
     bundle = build_optimization_display_bundle_from_snapshot(
         snapshot,
         cycle_offset=get_s2_cycle_offset(),
@@ -97,6 +136,7 @@ def _store_bundle_from_snapshot(snapshot: dict) -> bool:
 def _refresh_snapshot_bundle(snapshot: dict | None, cache_key: str) -> None:
     if snapshot is None:
         st.session_state.pop(SESSION_LIVE_DISPLAY_BUNDLE, None)
+        st.session_state.pop(SESSION_LIVE_NO_PLAN, None)
         return
     if st.session_state.get(SESSION_SNAPSHOT_CACHE_KEY) == cache_key:
         return
@@ -120,16 +160,28 @@ def _render_main_down_notice(snapshot: dict | None, *, persisted_fresh: bool) ->
 
 
 def _render_pv_source_notice(main_state: dict | None) -> None:
-    """Warn when the last main.py cycle planned a PV system without forecast.solar."""
-    sources = (main_state or {}).get("pv_forecast_sources") or {}
-    substituted = sorted(sid for sid, src in sources.items() if src == "open_meteo")
+    """Warn when the last main.py cycle planned a PV system with the substitute source."""
+    from house_config.pv_forecast_source import (
+        PV_FORECAST_SOURCE_LABELS,
+        PV_SOURCE_FORECAST_SOLAR,
+        substitute_source,
+    )
+
+    state = main_state or {}
+    sources = state.get("pv_forecast_sources") or {}
+    # Runs before plant.pv_forecast_source existed carry no primary: they planned with
+    # forecast.solar first, the only order there was.
+    primary = state.get("pv_forecast_primary") or PV_SOURCE_FORECAST_SOLAR
+    substitute = substitute_source(primary)
+    substituted = sorted(sid for sid, src in sources.items() if src == substitute)
     if not substituted:
         return
+    primary_label = PV_FORECAST_SOURCE_LABELS[primary]
     st.warning(
-        "PV-Prognose ohne forecast.solar: Für **"
+        f"PV-Prognose ohne {primary_label}: Für **"
         + ", ".join(substituted)
-        + "** hat main.py mit der Open-Meteo-Einstrahlung geplant "
-        "(forecast.solar lieferte keine Daten)."
+        + f"** hat main.py mit {PV_FORECAST_SOURCE_LABELS[substitute]} geplant "
+        f"({primary_label} lieferte keine Daten)."
     )
 
 
@@ -154,7 +206,10 @@ def render_optimization_savings_and_chart(current_soc: float) -> None:
     """
     from ui.capacity_charge_panel import render_capacity_charge_panel
 
+    from ui.cons_data_refresh import render_stale_baseline_notice
+
     reload_runtime_config()
+    render_stale_baseline_notice()
     _live_optimization_prepare_fragment(current_soc)
     _live_optimization_chart1_fragment(current_soc)
     render_s2_nav_buttons(now=live_now())
@@ -387,7 +442,8 @@ def _live_optimization_prepare_fragment(current_soc: float) -> None:
 
     if reason == "main_synced":
         if snapshot is None:
-            st.session_state.pop(SESSION_LIVE_DISPLAY_BUNDLE, None)
+            # Drops the bundle and a stale "kein Plan" of an earlier snapshot.
+            _refresh_snapshot_bundle(None, cache_key)
             st.caption("Warte auf ersten main.py-Durchlauf für diesen Slot …")
             return
         _refresh_snapshot_bundle(snapshot, cache_key)
@@ -416,7 +472,8 @@ def _live_optimization_prepare_fragment(current_soc: float) -> None:
     if snapshot:
         _refresh_snapshot_bundle(snapshot, cache_key)
     else:
-        st.session_state.pop(SESSION_LIVE_DISPLAY_BUNDLE, None)
+        # Drops the bundle and a stale "kein Plan" of an earlier snapshot.
+        _refresh_snapshot_bundle(None, cache_key)
         st.warning("Warte auf ersten main.py-Durchlauf.")
     _render_opt_in_simulation_prompt()
 
@@ -424,6 +481,9 @@ def _live_optimization_prepare_fragment(current_soc: float) -> None:
 @st.fragment(run_every=CHARTS_FRAGMENT_RUN_EVERY)
 def _live_optimization_chart1_fragment(current_soc: float) -> None:
     bundle = st.session_state.get(SESSION_LIVE_DISPLAY_BUNDLE)
+    no_plan = st.session_state.get(SESSION_LIVE_NO_PLAN)
+    if bundle is None and no_plan:
+        st.info(_no_plan_notice(str(no_plan)))
     if bundle is not None:
         render_optimization_chart1(bundle)
         remember_live_soc(current_soc)
