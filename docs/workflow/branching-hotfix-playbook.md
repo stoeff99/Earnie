@@ -14,19 +14,19 @@ Related: [DEVELOPER.md](../../DEVELOPER.md) (tag → GHCR), [CONTRIBUTING.md](..
 |------|---------|
 | **`main`** | Ongoing development. Features for the *next* MINOR (and anything that must **not** ship in the release being finalized). |
 | **`release/…`** | Long-lived **release line** for a product MINOR. Opened when the official release is **near** and development should continue on `main`. The planned release is **moved** here and finalized (remaining alpha → beta → rc → official). After the official, this branch also carries **bugfixes** and **PATCH / minor maintenance releases**. |
-| **Annotated tags** (`vX.Y.Z`, `vX.Y.Z-alpha.N` / `-beta.N` / `-rc.N`) | Immutable shipped builds. Tag must equal `version.py` (no leading `v`). While a release branch is open for that MINOR, cut its tags from that branch, not from a diverged `main`. |
+| **Annotated tags** (`vX.Y.Z`, `vX.Y.Z-alpha.N` / `-beta.N` / `-rc.N`; `vX.Y.Z-dev.N` for dev builds: candidate image only, never promoted, no release notes) | Immutable shipped builds. Tag must equal `version.py` (no leading `v`). While a release branch is open for that MINOR, cut its tags from that branch, not from a diverged `main`. |
 | **Short-lived `hotfix/…`** | Only when users need a build **now** from an older tag and even the release branch must not ship as-is (rare). |
 
-There is **no** permanent `develop` or `alpha` branch. Pre-release is a **version channel** (`version.py` + tag + `*-alpha.yml` pins) on the active ship line (the release branch once opened, otherwise `main`).
+There is **no** permanent `develop` or `alpha` branch. Pre-release is a **version channel** (`version.py` + tag; Docker `:next` after `promote`) on the active ship line (the release branch once opened, otherwise `main`).
 
 ### Branch naming
 
 | Repo kind | Pattern | Example |
 |-----------|---------|---------|
-| **Single-product** repo (Earnie, edibert, earnie-server) | `release/x.y` | `release/2.7`, `release/0.1` |
-| **Multi-product** side repo (shared by several products) | `release/<product>/x.y` | `release/earnie/2.7`, `release/edibert/0.1` |
+| **Single-product** repo (Earnie, tared, earnie-server) | `release/x.y` | `release/2.7`, `release/0.1` |
+| **Multi-product** side repo (shared by several products) | `release/<product>/x.y` | `release/earnie/2.7`, `release/tared/0.1` |
 
-**Products so far:** `earnie`, `edibert`, and private `earnie-server` (slug = lowercase product id in the path).
+**Products so far:** `earnie`, `tared`, and private `earnie-server` (slug = lowercase product id in the path).
 
 **Multi-product side repos** (use the product prefix when that product’s release line lives there): e.g. Earnie-Projekt, Earnie-env-home. Until a side repo actually hosts more than one product’s lines, `release/x.y` is acceptable; prefer `release/<product>/x.y` as soon as a second product appears (or immediately for clarity).
 
@@ -53,7 +53,7 @@ Open when **both** are true:
 Then **move** that planned release onto the branch:
 
 1. Choose the freeze commit (usually the latest community tag on `main`, e.g. `v2.7.0-alpha.9`, or an agreed `main` tip).
-2. Create and push the correctly named release branch from that commit on **every** participating repo for that product (Earnie + its side repos; same for edibert when applicable).
+2. Create and push the correctly named release branch from that commit on **every** participating repo for that product (Earnie + its side repos; same for tared when applicable).
 3. From then on, **finalize** on that branch only: remaining pre-releases, official `X.Y.Z`, then bugfixes and PATCH releases.
 4. Keep `main` free for the next MINOR. Bring single release-line fixes into `main` by **cherry-pick** (`git cherry-pick -x <sha>` on a branch from `main`, then PR) so bugs do not return. The release branch itself **never** merges back into `main` as a whole (see [Release branch never merges back](#release-branch-never-merges-back)). Do **not** rewind `main`’s `version.py` to an older PATCH while `main` already targets a newer pre-release / next MINOR.
 
@@ -127,7 +127,7 @@ Use when both are true:
 
 ```text
 git checkout -b hotfix/<short-name> <base-tag>
-# fix + tests only; D: bump version.py; sync *-alpha.yml if pre-release
+# fix + tests only; D: bump version.py
 # tag from hotfix tip → B or C
 # cherry-pick into release/… and (as a separate cherry-pick) onto a branch from main → PR
 ```
@@ -151,8 +151,8 @@ Same letters as the session-conclusion guide:
 | Choice | Meaning |
 |--------|---------|
 | **A** | No tag |
-| **B** | Community pre-release (GitHub Pre-release; GHCR `:<version>` only) |
-| **C** | Official (Latest; GHCR `:<version>` + `:latest`) |
+| **B** | Community pre-release (GitHub Pre-release; GHCR `:<version>` + `:next`, no `:latest`) |
+| **C** | Official (Latest; GHCR `:<version>`, `:next` + `:latest`) |
 | **D** | Approve and set `version.py` first, then B or C |
 
 Rules that matter for branching:
@@ -161,7 +161,6 @@ Rules that matter for branching:
 - Tag only when `version.py` on the tagged commit equals the tag without `v`.
 - While a release branch owns that MINOR, cut its tags from that branch.
 - After an alpha/beta/rc tag, leave that string on the ship line until the next approved bump.
-- Before **B**: `synology-alpha.yml` / `loxberry-alpha.yml` / `proxmox-alpha.yml` must pin `ghcr.io/jochentcc/earnie-energy:<version.py>`.
 - **B** and **C** are two-step: the tag builds a *candidate*; users see it only after approving job `promote` ([release-checklist.md](release-checklist.md)). A rejected candidate is not re-tagged; fix and tag the next version.
 
 ---
@@ -172,10 +171,9 @@ Rules that matter for branching:
 2. Prefer the open **`release/…`** branch for that product MINOR; otherwise `main`. Use `hotfix/…` only for Case 4/5.
 3. Ship **only** the fix (+ tests).
 4. Get approval for the new `version.py` string (**D**).
-5. If pre-release: sync all three `*-alpha.yml` image lines.
-6. Open a **PR to `main`** (or cherry-pick) so the fix is not lost. Align `version.py` on `main` only when that string is the next intended publish there.
-7. Push; annotated tag with `targets: both|docker|ha` → CI; test candidate; approve `promote`.
-8. Delete any short-lived hotfix branch; backlog → **Verifications Pending** until live OK.
+5. Open a **PR to `main`** (or cherry-pick) so the fix is not lost. Align `version.py` on `main` only when that string is the next intended publish there.
+6. Push; annotated tag with `targets: both|docker|ha` → CI; test candidate; approve `promote`.
+7. Delete any short-lived hotfix branch; backlog → **Verifications Pending** until live OK.
 
 ---
 
@@ -206,4 +204,4 @@ Branching does not replace this lifecycle.
 
 ## Satellite / side repos
 
-When opening a release line for a product, create the matching branch from the freeze tag on every participating repo. For multi-product side repos, use `release/<product>/x.y` so Earnie and edibert (and later others) can coexist. Keep tips aligned for that cycle’s tags.
+When opening a release line for a product, create the matching branch from the freeze tag on every participating repo. For multi-product side repos, use `release/<product>/x.y` so Earnie and tared (and later others) can coexist. Keep tips aligned for that cycle’s tags.

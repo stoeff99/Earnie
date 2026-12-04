@@ -19,6 +19,18 @@ Wartet die Seite auf **main.py**, erscheint **über** den Charts ein blauer Sync
 
 **Überschrift:** Fensterbezeichnung und Datumsbereich, z. B. „SA₀→SA₂ (Live)“ am Desktop bzw. „SA₀→SA₁ (Live)“ mobil. Das **?** daneben erklärt die Hintergrundzonen (grau, neutral, grün) und die Navigation.
 
+**Welcher Plan:** Rechts von **Jetzt** zeigt Chart 1 genau den Plan, den Earnie in diesem Lauf an Batterie und Verbraucher geschickt hat: den ganzen Horizont aus derselben Optimierung, Slot für Slot.
+
+**BL Ziel: gleiche Energie, gleiche Zeit.** BL Ziel bekommt dieselbe Restenergie je Verbraucher wie der Plan (was heute noch zu liefern ist), sodass beide Seiten dieselbe Energie liefern. BL Ziel bekommt dafür auch dieselbe Zeit wie der Plan: Ein Verbraucher ohne Fertigstellungszeit muss seine Restenergie bis Mitternacht des aktuellen Tages bekommen, einer mit Fertigstellungszeit bis zu dieser. BL Ziel verteilt die Energie nur auf diese Slots und schiebt sie nicht in die günstige Nacht oder die PV des nächsten Tages. Ausnahme Wärmepumpe mit Wärmespeicher (Live): Der Plan hält dort nur den Speicher in seinem Band und erreicht den Endfüllstand; die Restenergie aus dem Tagesziel ist für ihn nur ein Richtwert. BL Ziel liefert der Wärmepumpe deshalb genau die Energie, die der Plan ihr gibt, sonst würde BL Ziel Wärme bezahlen, die der Plan gar nicht kauft.
+
+**Vergleichsbatterie:** Alle Vergleichsläufe (BL Ziel, BL Profil) rechnen außerdem mit derselben Batterie wie der Plan: mit den aktuellen Lade- und Entladegrenzen des Wechselrichters und mit der Energiereserve. Sperrt der Wechselrichter gerade das Entladen, entlädt also auch die Vergleichsbatterie nicht; eine virtuelle Reserve hält die Vergleichsbatterie in jedem Slot.
+
+**Kein Plan (Automatik):** Findet die Optimierung in einem Lauf keinen gültigen Plan, stellt Earnie die Batterie auf Automatik. Für diesen Lauf gibt es dann keinen Plan: Chart 1 zeigt den Hinweis „kein Plan (Automatik)“ statt eines Verlaufs, und es gibt keine Ersparnis-Prognose. Earnie rechnet dafür keinen Ersatzplan. Der nächste Lauf mit Plan zeigt den Chart wieder.
+
+**Plan berechnet, Anzeige fehlgeschlagen:** Hat ein Lauf einen Plan berechnet, aber Chart 1 und die Ersparnis-Prognose dazu konnten nicht erstellt werden, zeigt Chart 1 diesen Hinweis statt eines Verlaufs. Ob der Plan an die Anlage ging, hängt wie sonst vom Modus ab (im Silent-Modus nicht). Die Ursache steht im Log („Einsparungs-Prognose konnte nicht berechnet werden“ oder „Snapshot konnte nicht gespeichert werden“).
+
+**Größe:** Auf Desktop und Tablet behält Chart 1 ein festes Seitenverhältnis Breite:Höhe, standardmäßig 3:1, und ist mindestens 320 px hoch. Ein breites Fenster macht den Chart also höher, ein schmales flacher. Siehe [Seitenverhältnis der Charts](#seitenverhältnis-der-charts).
+
 **Linke Y-Achse (kW):** Die Balkenhöhe zeigt die Leistung. Die Balkenbreite folgt der Slotdauer (**15 min** über den ganzen Horizont), die Fläche ist also proportional zur Energie. **Ausnahme Verbraucher:** Generic-Schedules werden intern stündlich modelliert und auf Viertelstunden gehalten. Läufe mit `duration_h < 1` können deshalb als mittlere Leistung erscheinen (`nominal × duration_h` in `generic_schedule`).
 
 | Spur | Darstellung | Bedeutung |
@@ -64,10 +76,13 @@ Dieselbe Slot-Zuordnung nutzt auch die Auswertung [Analyse Verbrauch & Kosten](#
 
 PV, Last, Netz, Batterieflüsse und **Flex-Verbraucher** zeigen im grauen Bereich Ist-Werte aus dem Produktiv-Log.
 
-- **Viertelstunden-Mittel:** Ab Builds des Optimierer-Dienstes mit Viertelstunden-Mittelung schreibt `main.py` zusätzlich `closed_interval`. Das ist der Mittelwert der Leistungsproben (≤ 60 s) über die *vorherige* Viertelstunde, typisch alle 30 s.
+- **Viertelstunden-Mittel:** `main.py` schreibt in jede Log-Zeile `closed_interval`: den Mittelwert der Leistungsproben (≤ 60 s, typisch alle 30 s) über die *vorherige* Viertelstunde.
 - **Nutzung der Mittelwerte:** Chart 1, Verbrauch & Kosten und die Ist-Seite von Soll/Ist nutzen diese Mittelwerte, sobald `sample_count ≥ 3`. Andernfalls dient die Probe am Entscheidungspunkt (`consumption_snapshot`) als Fallback. Ältere Log-Zeilen ohne `closed_interval` bleiben Punktproben.
-- **Loxone-Zähler (optional, VO-Push):** Sind die Energie-Felder aktiviert (`sens_pv_energy` / `sens_grid_energy_*` bzw. `consumer.*.sens_energy_total`), liest der Sampler die vom Miniserver gepushten Zählerstände aus der Inbox. Für diese Kanäle setzt er die mittlere Slot-Leistung aus ΔkWh / 0,25 h (`ist_power_source`: `counter`). Veraltete oder fehlende Zähler (kein Push bzw. älter als 3 × VO-Repeat) lassen den Kanal auf dem Leistungsmittel. Dasselbe gilt für gemeinsame Zähler mit `subtract_consumer_ids`.
-- **HA-Energiezähler (optional):** Zusätzliche Entities `sens_pv_energy` / `sens_grid_energy_import` / `sens_grid_energy_export` in `plant.ehal_bindings` (`device_class=energy`, bevorzugt `state_class=total_increasing`). Für PV und Netz gilt derselbe Vertrag ΔE / 0,25 h; Batterie und Flex bleiben auf dem Leistungsmittel.
+- **Loxone-Zähler (optional, VO-Push):** Sind die Energie-Felder aktiviert (`sens_pv_energy` / `sens_grid_energy_*` bzw. `consumer.*.sens_energy_total`), liest der Sampler die vom Miniserver gepushten Zählerstände aus der Inbox. Für diese Kanäle setzt er die mittlere Slot-Leistung aus ΔkWh / 0,25 h (`ist_power_source`: `counter`). Veraltete oder fehlende Zähler (kein Push bzw. älter als 3 × VO-Repeat) lassen den Kanal auf dem Leistungsmittel. Dasselbe gilt für gemeinsame Zähler mit `subtract_consumer_ids` und für zu grobe Zähler: Zeigen beide Zählerstände einer Viertelstunde höchstens eine Nachkommastelle (z. B. ein PV-Zähler in ganzen kWh), bleibt der Kanal auf dem Leistungsmittel. Sonst bekäme eine Viertelstunde den ganzen Zählerschritt (1 kWh = 4 kW) und die übrigen 0. Das Log nennt solche Kanäle unter `coarse_counters`, der Daemon warnt einmal je Kanal, und **EHAL-Com** zeigt die Warnung *Zählerstände zu grob — bitte handeln* mit der Abhilfe (Loxone: `<v.3>` statt `<v>` im Virtual-Output-Befehl). Ebenso bleibt ein Kanal auf dem Leistungsmittel, wenn sein Zählerstand in einer Viertelstunde um mehr springt, als 250 kW erlauben (z. B. nach einer geänderten Skalierung in Loxone, 923 → 9233 kWh). Das Log warnt dann mit altem und neuem Zählerstand und nennt den Kanal unter `implausible_counters`. Schließlich prüft der Sampler PV- und Verbraucherzähler gegen den Leistungsmittelwert derselben Viertelstunde: Weichen beide um mehr als 0,5 kW und um mehr als die Hälfte des größeren Werts ab, zählt der Zähler etwas anderes (z. B. den Gesamtertrag eines Hybrid-Wechselrichters mit Batterieentladung statt des PV-Ertrags). Der Kanal bleibt dann auf dem Leistungsmittel. Den Netzzähler prüft er so nicht: Dem Netz-Mittelwert fehlen die Minuten, in denen der Optimierungslauf das Messen unterbricht, und genau die ergänzt der Netzzähler. Das Log nennt den Kanal mit beiden Werten unter `mismatched_counters`, und **EHAL-Com** zeigt die Warnung *Zähler passt nicht zur Leistung — bitte prüfen*. Mit weniger als 10 Proben in der Viertelstunde (z. B. nach einem Neustart) entfällt diese Prüfung.
+- **HA-Energiezähler (optional):** Zusätzliche Entities `sens_pv_energy` / `sens_grid_energy_import` / `sens_grid_energy_export` in `plant.ehal_bindings` (`device_class=energy`, bevorzugt `state_class=total_increasing`). Für PV und Netz gilt derselbe Vertrag ΔE / 0,25 h, einschließlich der Prüfung des PV-Zählers gegen den Leistungsmittelwert; Batterie und Flex bleiben auf dem Leistungsmittel.
+- **Netzbezug für das leistungsabhängige Netzentgelt:** Die Monatsspitze braucht den Bezug je Viertelstunde ohne Einspeisung. `closed_interval` trägt ihn als `grid_import_kw`. Ist ein Bezugszähler (`sens_grid_energy_import`) gebunden, merkt sich der Sampler bei jeder Probe und beim Abschluss der Viertelstunde dessen Stand mit dem Zeitpunkt, zu dem der Wert in der Inbox ankam. Den Stand genau zu Beginn und Ende der Viertelstunde rechnet er linear zwischen den Werten davor und danach (`grid_import_source`: `counter`, Fenster in `grid_import_start` / `grid_import_end`, größte Lücke um eine Grenze in `grid_import_gap_sec`). So zählt auch der Bezug der Minuten, in denen der Zyklus läuft und keine Proben entstehen. Liegen die Stände um eine Grenze mehr als 5 Minuten auseinander oder fehlt einer (Neustart, Ausfall), beginnt oder endet das Fenster beim nächsten Stand innerhalb der Viertelstunde. Es muss dann mindestens 5 Minuten lang sein. Ohne Zähler, bei kürzerem Fenster, bei einem Zähler, der zurückspringt, zu grob zählt oder springt, gilt der Mittelwert der positiven Netzproben (`mean`).
+- **Herbst-Zeitumstellung:** Die Stunde 02:00–03:00 gibt es in dieser Nacht zweimal. Log-Zeilen, Proben und `closed_interval` tragen deshalb zusätzlich den Zeitpunkt in UTC (`written_at_utc`, `ts_utc`, `interval_start_utc`). Chart 1, Verbrauch & Kosten, Soll/Ist und das Ersparnis-Buch führen beide Durchläufe als eigene Viertelstunden. Log-Zeilen aus Versionen vor 2.8 haben diesen Zeitpunkt nicht; in der doppelten Stunde bleiben ihre Viertelstunden leer.
+- **Zeitzone des Rechners:** Die Uhrzeiten im Log (`written_at`, `interval_start`) sind Uhrzeiten des Rechners, auf dem Earnie läuft. Die Charts ordnen jede Log-Zeile über ihren UTC-Zeitpunkt der Viertelstunde in der Zeitzone des Standorts (`timezone_name`) zu, auch wenn der Rechner in einer anderen Zeitzone läuft (z. B. ein Container mit `TZ=UTC`). Log-Zeilen ohne UTC-Zeitpunkt liest Earnie in der Zeitzone des Rechners, der sie anzeigt; zeigt ein anderer Rechner das Log an als der, der es geschrieben hat, und laufen beide in verschiedenen Zeitzonen, verschieben sich diese Zeilen um den Unterschied.
 - **Zähler im Ersparnis-Buch:** Stammt PV oder Netz einer Viertelstunde aus einem Zähler, rechnet das Ersparnis-Buch die Hauslast aus der Bilanz PV + Netz + Batterie. So haben beide Seiten des Vergleichs denselben Verbrauch.
 - **Batterie:** Die Aufteilung in Laden und Einspeisung ergibt sich aus der gemessenen Batterieleistung (`Ist Batterie-Leistung (kW)`), nicht aus `battery_plan_kw`. Widerspricht das Ist-Vorzeichen dem SoC-Schritt zum nächsten Log-Slot und fehlt ein brauchbares Slot-Mittel, leitet Earnie die Batterieleistung für die Balken aus dem SoC-Delta ab.
 
@@ -75,7 +90,7 @@ PV, Last, Netz, Batterieflüsse und **Flex-Verbraucher** zeigen im grauen Bereic
 
 ### Flexible Verbraucher
 
-**Farben:** Flexible Verbraucher erscheinen als gestapelte Runter-Segmente. Ihre Farbe stammt aus der festen **8er-Palette** in `ui/chart_colors.py` (`CONSUMER_PALETTE`, Farbton **260→40**, S≈90, L≈50). In `config.json` legt **`chart_color_index`** (0–7) die Farbe je Verbraucher fest; freie Hex-Werte gibt es nicht mehr. Die Auflösung läuft zentral über `consumer_chart_color()`, sodass Chart 1 und Sankey dieselben Vollfarben zeigen.
+**Farben:** Flexible Verbraucher erscheinen als gestapelte Runter-Segmente. Ihre Farbe stammt aus der festen **8er-Palette** in `ui/chart_colors.py` (`CONSUMER_PALETTE`, Farbton **260→40**, S≈90, L≈50). Jeder Verbraucher bekommt automatisch eine Farbe der Palette (**`chart_color_index`** 0–7): Pool, Poolfilter, E-Auto und Wärmepumpe feste Vorzugsfarben, die übrigen die nächste freie Farbe (`house_config/planning_flex_bridge.py`). Die Auflösung läuft zentral über `consumer_chart_color()`, sodass Chart 1 und Sankey dieselben Vollfarben zeigen.
 
 **Generic `earnie_role: known` und `manual`:** Die Optimierung zählt diese Verbraucher zum Grundlast-Overlay. Chart 1 zieht ihre geplanten Slot-Leistungen trotzdem **sichtbar** aus `Verbrauch-Prognose` heraus und zeigt sie als eigene Runter-Segmente (`house_config/known_chart_display.py`). `manual` bleibt für die Empfehlungs-UI relevant. SE und Live rechnen den Default-Schedule mit, unter der Annahme, dass der Start wie empfohlen erfolgt.
 
@@ -94,14 +109,14 @@ PV, Last, Netz, Batterieflüsse und **Flex-Verbraucher** zeigen im grauen Bereic
 | Einspeisepreis (orange, gestrichelt) | Einspeisevergütung skaliert | Hover: Cent/kWh |
 | Wärmepumpe: Komfort-Boost / Sperre | Schmales Band oberhalb von 100 % auf der SoC-/Preisachse, nur geplante Slots: orange = Boost, grau = Sperre | Entscheidungen von `set_heat_boost` / `set_enable` für taktende Wärmepumpen; Hover zeigt den Preis. Siehe [Komfort-Boost und Sperre](../konfiguration/flexible-verbraucher.md#waermepumpe-boost-sperre). |
 
-**SoC-Plausibilität (Live-Monitor):** Der Abstand zwischen **SoC BL Ziel** und **SoC** entsteht durch Lastverschiebung (Flex oder E-Auto zeitlich anders platziert) und/oder durch die Batteriestrategie (Netzladen, Entladen, Halten). Umrandete Flex-Balken (**Original-Schedule**, nur Kanten, ohne Füllung) zeigen, wo Flex laut BL-Ziel gelaufen wäre. Die gefüllten Flex-Balken zeigen weiterhin die Optimierung. Solche Ghost-Segmente entfallen, wenn ihr Energie-Äquivalent (`kW × Slotdauer`) unter **1 kWh** liegt.
+**SoC-Plausibilität (Live-Monitor):** Der Abstand zwischen **SoC BL Ziel** und **SoC** entsteht durch Lastverschiebung (Flex oder E-Auto zeitlich anders platziert) und/oder durch die Batteriestrategie (Netzladen, Entladen, Halten).
 
 ### Hintergrundzonen und Marker
 
 Die Hintergrundzonen (Details im **?** der Chart-1-Überschrift):
 
 - **Grau:** Vergangenheit (Log).
-- **Neutral:** laufende Stunde.
+- **Neutral:** Plan ab Jetzt, solange die Preise veröffentlicht sind.
 - **Grün:** extrapolierte Preise bis zum Fensterrand.
 
 Vertikale Marker zeigen **SA₀**, **SA₁** und **SA₂** sowie **Jetzt**, sobald die aktuelle Zeit im sichtbaren Fenster liegt.
@@ -113,7 +128,7 @@ Soll/Ist-Icons erscheinen im grauen Log-Bereich, und zwar nur für Slots mit ech
 | Symbol | Kategorie | Farbe | Bedeutung |
 |--------|-----------|-------|-----------|
 | ▲ | Hinweis | grün | Unkritische Abweichung (z. B. Wärmepumpe: Freigabe ohne Anlauf) |
-| ◆ | Warnung | gelb | Erwartete Abweichung (z. B. SwimSpa im Sollband, Zwangs-Laden lädt 60–80 % der Zielenergie) |
+| ◆ | Warnung | gelb | Erwartete Abweichung (z. B. Pool im Sollband, Zwangs-Laden lädt 60–80 % der Zielenergie) |
 | ⬡ | Fehler | rot | Anweisung von Earnie nicht befolgt |
 
 Die Marker liegen oberhalb der Chart-Fläche; beim **Hover** erscheinen Kategorie-Label und Regeltext. Pro Slot sind mehrere Icons möglich (verschiedene Scopes, z. B. Batterie und E-Auto).
@@ -122,22 +137,36 @@ Beim Zwangs-Laden vergleicht Earnie die im Slot tatsächlich geladene Energie (m
 
 Die Wärmepumpe („Freigabe, aber nicht angesprungen“) bewertet Earnie genauso: Der grüne Hinweis erscheint, wenn die Wärmepumpe im Slot weniger als 50 % der geplanten Energie aufgenommen hat **und** mehr als 0,1 kWh fehlen. Läuft sie nur etwas schwächer als geplant, erscheint kein Hinweis. Beide Schwellen stehen getrennt von den Zwangs-Laden-Regeln als `params.max_ratio` und `params.min_shortfall_kwh` in der Wärmepumpen-Regel. Auch hier gibt es ohne gemessenen Slot-Mittelwert kein Urteil.
 
-**Regelwerk:** `config/deviation_rules.json` (Schema: `deviation_rules.schema.json`). Pflegehinweis: [Spec Soll-Ist §5.3](../dev/done/soll-ist-abweichung.md).
+**Regelwerk:** `config/deviation_rules.json` (Schema: `deviation_rules.schema.json`). Pflegehinweis: [Spec Soll-Ist §5.3](../dev/done/soll-ist-abweichung.md) (Entwickler-Doku).
 
-**Aktive Regeln (Stand bei Einführung der Soll/Ist-Icons):**
+**Regel abschalten:** Eine Regel, die du nicht brauchst, schaltest du mit `"enabled": false` ab und lässt sie in der Datei stehen. Earnie wertet sie dann nicht aus. Löschst du die Regel `battery_forced_charge_target_missed` dagegen, setzt die Konfig-Migration sie wieder ein und meldet den Schritt bis dahin als offen.
+
+**Regeln der Vorlage** (`share/config/deviation_rules.example.json`):
 
 | Regel-ID | Scope | Kategorie |
 |----------|-------|-----------|
 | `swimspa_thermal_band_ok` | swimspa | Warnung |
-| `eauto_pv_follow_missing` | eauto | Fehler |
-| `eauto_should_charge` | eauto | Fehler |
+| `ev_pv_follow_missing` | ev | Fehler |
+| `ev_should_charge` | ev | Fehler |
 | `battery_forced_discharge_missing` | battery | Fehler |
 | `battery_forced_charge_missing` | battery | Fehler |
 | `battery_forced_charge_target_missed` | battery | Warnung |
-| `waermepumpe_enable_no_start` | waermepumpe | Hinweis |
+| `wp_heating_enable_no_start` | wp_heating | Hinweis |
 | `swimspa_filter_should_run_missing` | pool_filter | Fehler |
 | `swimspa_filter_runs_unexpectedly` | pool_filter | Fehler |
 | `swimspa_filter_over_nominal` | pool_filter | Warnung |
+
+## Seitenverhältnis der Charts
+
+Chart 1, Chart 2 und das Energiefluss-Diagramm (Sankey) behalten auf Desktop und Tablet ein festes Seitenverhältnis Breite:Höhe. Die Werte stehen in `config.json` unter `ui.chart_aspect_ratios`, je Chart eine Zahl größer 0 und höchstens 10:
+
+```json
+"ui": {
+  "chart_aspect_ratios": { "chart1": 3, "chart2": 3, "sankey": 3 }
+}
+```
+
+Fehlt ein Wert, gilt 3 (also 3:1). Jeder Chart ist mindestens 320 px hoch, das Sankey mindestens so hoch, wie seine Verbraucher Platz brauchen. Eine Änderung wirkt beim nächsten Neuladen der Seite, ohne Neustart. Auf dem Smartphone behalten die Charts ihre feste Höhe (Chart 1 450 px, Chart 2 520 px, Sankey nach Anzahl der Verbraucher).
 
 ## Navigation nach Chart 1
 
@@ -178,7 +207,7 @@ Die Fläche zwischen den Linien ist **grün**, wo die Linie mit Earnie oben lieg
 
 ### Kachel „Mit Earnie gespart“
 
-Über Chart 2 zeigt der Monitor das Ergebnis aller abgeschlossenen SA-Tage seit Beginn der Zählung, mit Datum und Anzahl der Tage. War Earnie insgesamt teurer, heißt die Kachel „Mit Earnie mehr ausgegeben“. Verglichen wird mit einer Anlage ohne Earnie: gleiche PV, gleiche Preise und je Gerät der gleiche Tagesverbrauch, aber zur gewohnten Zeit: Geräte so, wie das Hausprofil sie beschreibt (eingestellte Startzeit, Wärmemodell), der Poolfilter in seinem eigenen Fenster, das E-Auto ab dem Einstecken mit voller Leistung, ein Heizstab neben Gas, Öl oder Pellets aus und seine Wärme aus dem Brennstoff; eine Hausbatterie im Herstellermodus (Eigenverbrauch). Mehrere Hausbatterien zählen im Vergleich als eine gemeinsame Batterie (Kapazität und Leistung zusammengezählt).
+Über Chart 2 zeigt der Monitor das Ergebnis aller abgeschlossenen SA-Tage seit Beginn der Zählung, mit Datum und Anzahl der Tage. War Earnie insgesamt teurer, heißt die Kachel „Mit Earnie mehr ausgegeben“. Verglichen wird mit einer Anlage ohne Earnie: gleiche PV, gleiche Preise und je Gerät der gleiche Tagesverbrauch, aber zur gewohnten Zeit: Geräte so, wie das Hausprofil sie beschreibt (eingestellte Startzeit, Wärmemodell), der Poolfilter in seinem eigenen Fenster, das E-Auto ab dem Einstecken mit voller Leistung, ein Heizstab neben Gas, Öl oder Pellets aus und seine Wärme aus dem Brennstoff; eine Hausbatterie im Herstellermodus (Eigenverbrauch). Mehrere Hausbatterien zählen im Vergleich als eine gemeinsame Batterie (Kapazität und Leistung zusammengezählt). Die Vergleichsbatterie hat in jeder Viertelstunde dieselben Grenzen wie die echte Batterie im Plan dieses Laufs: die aktuellen Lade- und Entladegrenzen des Wechselrichters und die Energiereserve. Sperrt der Wechselrichter das Entladen, entlädt also auch die Vergleichsbatterie nicht; eine virtuelle Reserve hält sie in jeder Viertelstunde.
 
 **Heute bisher (vorläufig)** nennt den laufenden Tag mit denselben Zahlen wie **Bisher** und **SoC** in Chart 2, beide stammen aus demselben Stand. Vorläufig heißt: Bis zum Tagesabschluss zählt nur die Batterie, verschobene Geräte, E-Auto und Heizstab kommen dann dazu. Der Tag geht erst mit seinem Abschluss in die Summe ein. Die Zeile fehlt, solange der Tag keine gebuchte Viertelstunde hat oder Chart 2 noch keine Daten zeigt, und sobald der Tag zu Ende ist.
 
@@ -198,23 +227,23 @@ Rohdaten-Tabelle aller Slots im sichtbaren Sunset-2-Sunset-Fenster (15-min-Log u
 
 Tabelle je flexiblem Verbraucher über den Horizont SA₀→SA₂ mit den Spalten **BL Profil**, **BL Ziel**, **Profil ohne Ziel** und **Optimierung** (kWh).
 
-**Profil ohne Ziel:** Verbraucher mit Tagesziel 0 aus `config.json` und Energie im Flex-Profil plant der Optimierer nicht. BL Ziel simuliert ihre Profil-Energie trotzdem mit, damit **SoC BL Ziel** in Chart 1 die Konkurrenz um den Speicher zeigt. In die BL-Ziel-Kosten und den BL-Ziel-Verbrauch in Chart 2 geht diese Energie nicht ein. Dafür rechnet Earnie BL Ziel ein zweites Mal, nur mit den Zielen der Optimierung. So vergleicht **Ersparnis erwartet** gleiche Energie mit gleicher Energie.
+**Profil ohne Ziel:** Verbraucher mit Tagesziel 0 (`daily_target_kwh` im Hausprofil) und Energie im Flex-Profil plant der Optimierer nicht. BL Ziel simuliert ihre Profil-Energie trotzdem mit, damit **SoC BL Ziel** in Chart 1 die Konkurrenz um den Speicher zeigt. In die BL-Ziel-Kosten und den BL-Ziel-Verbrauch in Chart 2 geht diese Energie nicht ein. Dafür rechnet Earnie BL Ziel ein zweites Mal, nur mit den Zielen der Optimierung. So vergleicht **Ersparnis erwartet** gleiche Energie mit gleicher Energie.
 
 ## Energiefluss (Live-Sankey)
 
 <a id="energiefluss-live-sankey"></a>
 
-Der Sankey aktualisiert sich etwa alle 10 Sekunden (`STATUS`-Fragment). Die Flex-Knoten nutzen dieselbe **`chart_color_index`**-Palette wie Chart 1 (`consumer_chart_color`). Liegt ein Optimierungslauf vor, kommt das Produktiv-Overlay (Soll vs. Ist an Batterie und Flex) aus `runtime/optimizer_run_state.json`.
+Der Sankey aktualisiert sich etwa alle 10 Sekunden (`STATUS`-Fragment). Die Flex-Knoten nutzen dieselbe **`chart_color_index`**-Palette wie Chart 1 (`consumer_chart_color`). Liegt ein Optimierungslauf vor, kommt das Produktiv-Overlay (Soll vs. Ist an Batterie und Flex) aus `runtime/optimizer_run_state.json`. Hat der Lauf Modus, Zielleistung oder Ziel-SoC der Batterie nicht gemeldet, steht an ihrer Stelle „—“, nicht 0 oder „Normal“.
 
 | Teil | Quelle im Code | Backends heute |
 |------|----------------|----------------|
 | PV / Netz / Batterie / Hausleistung | `ehal_live.read_live_power_kw()` → aktiver Adapter | **Loxone, Home Assistant, OpenEMS** |
-| Flex-Leistungen (Verbraucherknoten, Grundlast-Aufteilung) | `live_consumption.fetch_live_flex_kw_for_ui` → `loxone_client.resolve_flexible_consumers_live_power` | **nur Loxone** (bei HA/OpenEMS keine Live-Flex-Aufschlüsselung über Merker) |
-| EV-SoC in der Knotenbeschriftung beim Laden | `fetch_loxone_actual_soc_percent` | **nur Loxone** |
+| Flex-Leistungen (Verbraucherknoten, Grundlast-Aufteilung) | `live_consumption.fetch_live_flex_kw_for_ui` → `ehal_live.resolve_flexible_consumers_live_power` (Implementierung in `integrations/loxone_live_power.py`, liest aus der Push-Inbox) | **Loxone, Home Assistant** (Push von `sens_power_act`, beim E-Auto `sens_evcs_active_power`); nicht OpenEMS |
+| EV-SoC in der Knotenbeschriftung beim Laden | `fetch_loxone_actual_soc_percent` → Push-Eingang (`sens_evcs_soc_act`) | **Loxone, Home Assistant** (Push); nicht OpenEMS |
 
-Lädt ein E-Auto, zeigt der Flex-Knoten den aktuellen SoC in der Beschriftung, sofern der Loxone-Pfad den SoC liefert.
+Lädt ein E-Auto, zeigt der Flex-Knoten den aktuellen SoC in der Beschriftung, sofern das Smarthome `sens_evcs_soc_act` des E-Autos an Earnie pusht (Loxone über Virtual Output, Home Assistant über das Paket aus EHAL-Com).
 
-Sind PV, Netz, Batterie und Haus alle exakt 0 kW, zeichnet Earnie keinen Sankey, sondern eine gelbe Warnung. Bei Loxone und Home Assistant ist die häufigste Ursache ein zu seltener Push: Bleibt ein Leistungswert länger als 3 × Wiederholintervall (Standard 30 s) aus, nimmt Earnie 0 an (Status „0 angenommen (verstummt)“, siehe [Push-Takt](../referenz/loxone-signals.md#push-cadence-sb-neutral)). Den Status je Signal zeigt **EHAL-Com → Live-Lesen**.
+Sind PV, Netz, Batterie und Haus alle exakt 0 kW, zeichnet Earnie keinen Sankey, sondern eine gelbe Warnung. Bei Loxone ist die häufigste Ursache ein zu seltener Push: Bleibt ein Leistungswert länger als 3 × Wiederholintervall aus (Standard 10 s, also 30 s), nimmt Earnie 0 an (Status „0 angenommen (verstummt)“, siehe [Push-Takt](../referenz/loxone-signals.md#push-cadence-sb-neutral) (auf Englisch)). Den Status je Signal zeigt **EHAL-Com → Live-Lesen**.
 
 ## Footer
 
@@ -234,11 +263,16 @@ Die übrige Auswertung nutzt dieselbe Slot-Zuordnung wie Chart 1 (`allocate_slot
 
 - **Verteilung:** Die Zuordnung wird anteilig (pro rata) auf Grundlast und gemessene Flex-Verbraucher verteilt.
 - **Kosten am Verbrauchsort:** Kosten entstehen nur für den **Netzanteil** (Netzanteil × Importpreis); PV und Batterie-Entladung zählen mit 0 €.
-- **Quelle und Zeitraum:** Grundlage ist das Produktiv-Log. Die Charts zeigen rollierende **7-** bzw. **28-Tage**-Fenster (mit Navigation), die Kennzahlen zusätzlich die letzten **365 Tage** vorhandener Log-Daten.
-- **Verbrauch vs. Preis & PV:** Gestapelte Verbrauchsbalken je Verbraucher, darunter (negativ) die **Einspeisung** aus PV und Batterie. Dazu kommen PV (kW) als Fläche und der Importpreis als Stufenlinie. Die Farben entsprechen Chart 1 im Monitor.
+- **Quelle und Zeitraum:** Grundlage ist das Produktiv-Log. Die Charts zeigen rollierende **7-** bzw. **28-Tage**-Fenster (mit Navigation: **←** / **→** blättern, **Gehe zu** springt zu einem Datum, und zwar in das Fenster, das den größten Teil dieses Tages enthält). Kommen neue Daten hinzu, bleibt die Ansicht beim neuesten Fenster bzw. gleich viele Fenster davor. Die Kennzahlen umfassen zusätzlich die letzten **365 Tage** vorhandener Log-Daten. Viertelstunden im Log ohne jeden Ist-Messwert lässt die Auswertung weg, denn ihre Prognose- und Planwerte sind kein Ist-Verbrauch; eine Warnung auf der Seite nennt ihre Anzahl.
+- **Verbrauch vs. Preis & PV:** Gestapelte Verbrauchsbalken je Verbraucher, darunter (negativ) die **Einspeisung** aus PV und Batterie. Dazu kommen die PV-Erzeugung als Fläche und der Importpreis als Stufenlinie. Balken und PV-Fläche teilen sich eine Achse in kWh je Viertelstunde und sind direkt vergleichbar. Die Farben entsprechen Chart 1 im Monitor.
 - **Batterie-Energieflüsse:** Gestapelte Lade- und Entladebalken, inklusive **Standby** aus dem Hauskonfigurator (`standby_power_kw` × Fensterstunden).
-- **Caption zur Batterie:** Sie nennt den gemessenen Wirkungsgrad `η = √(E_Entladen / E_Laden)` als Empfehlung für den Hauskonfigurator; der Nominalwert bleibt genannt. Außerdem vergleicht sie den Standby laut Hauskonfigurator (A) mit dem Rest nach Roundtrip mit nominalem η (B) und empfiehlt konkret `Standby-Leistung ≈ B / Fensterstunden` in kW (Nominalwert genannt). Bei einer relativen Abweichung über 20 % erscheint ein Hinweis.
-- **Wärmeinhalt:** Darunter folgt ein Chart mit Sim `Q_sim` und Ist `Q_meas` aus `thermal_observability`. Dazu kommt ein Fächer der letzten 12 stündlichen Q-Prognosen (`horizon_q_sim_kwh`, gemeinsamer Horizont ≤ 24 h) für Wärmespeicher und Pools.
+- **Caption zur Batterie:** Grundlage sind die gemessenen Lade- und Entladeenergien der Batterie, nicht die Balken. Die Balken zeigen nur Entladung, die eine Last oder Einspeisung aufnimmt.
+  - **SoC-Korrektur:** Die Caption nennt den SoC am Anfang und am Ende des Fensters und rechnet die Änderung des Speicherinhalts (`ΔE = ΔSoC × Kapazität`) heraus. Steigt der SoC, zählt `ΔE / η` der Ladung nicht als Roundtrip. Fällt er, zählt `|ΔE| · η` der Entladung nicht als Roundtrip, weil diese Energie aus dem Bestand kam. Fehlt der SoC im ersten oder letzten Slot des Fensters oder fehlt die Batteriekapazität im Hauskonfigurator, rechnet Earnie ohne SoC-Korrektur, und die Caption nennt den Grund.
+  - **Wirkungsgrad:** `η = √(E_Entladen / E_Laden)` aus den korrigierten Energien, als Empfehlung für den Hauskonfigurator; der Nominalwert bleibt genannt.
+  - **Standby:** Die Caption vergleicht den Standby laut Hauskonfigurator (A) mit dem Rest nach Roundtrip mit nominalem η (B) und empfiehlt `Standby-Leistung ≈ B / Fensterstunden` in kW (Nominalwert genannt). Bei einer relativen Abweichung über 20 % erscheint ein Hinweis.
+  - **Selbstentladung:** Eine zweite Caption zeigt den Lernwert der Selbstentladung (`idle_drain_kw`): Median, Anzahl und Spanne der Messungen sowie die letzten fünf Einzelwerte, daneben den eingetragenen Wert. Gezählt werden nur Messungen, bei denen die SoC-Anzeige über dem Min-SoC liegt (höherer Wert aus konfiguriertem Min-SoC und dem Geräte-Min-SoC, den Earnie schreibt). Ältere Messungen ohne diese Prüfung stehen als „nicht gezählt“ dabei. Ab drei Messungen gibt es einen Median.
+  - **PV-Messung prüfen:** Fehlt in den Balken mehr als 0,1 kWh und mehr als 5 % der gemessenen Entladung, weil PV und Netz die Last laut Messung schon decken, erscheint ein Hinweis. Typische Ursache: Der PV-Wert ist die Eingangsleistung eines Hybrid-Wechselrichters und enthält die Batterieentladung. Abhilfe: die Summe der PV-String-Leistungen an `sens_inv_power_pv` senden.
+- **Wärmeinhalt:** Darunter folgt ein Chart mit Sim `Q_sim` und Ist `Q_meas` aus `thermal_observability`. Dazu kommt ein Fächer der letzten 12 stündlichen Q-Prognosen (`horizon_q_sim_kwh`, gemeinsamer Horizont ≤ 24 h) für Wärmespeicher und Pools. Lässt sich `optimization_history.jsonl` nicht lesen, zeigt die Seite an dieser Stelle einen Fehler mit der Ursache statt eines leeren Charts.
 
 ## Szenario-Explorer
 

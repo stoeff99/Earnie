@@ -1,7 +1,8 @@
 """Monitor block "Leistungspreis" (max-power tariff P6b): month peak, cap, amount, plan warning.
 
 Shown only when the Live scenario has an import cap or the grid area has a capacity charge in the
-current month. The month is the host clock's, as the peak store keeps it. A month without a stored
+current month. The month is the planning timezone's, as the peak store keeps it and the grid
+operator bills. A month without a stored
 peak is unknown, never 0. The warning comes from ``runtime/import_cap_report.json``, which the
 optimizer service writes each cycle (P6a, ``optimizer.import_cap_report``).
 
@@ -54,7 +55,7 @@ class CapacityPanel:
     has_grid_area: bool
     cap_errors: tuple[str, ...]
     cap_notes: tuple[str, ...]
-    charge: Any | None  # Edibert CapacityCharge of the month
+    charge: Any | None  # Earnie-TarEd CapacityCharge of the month
     peak: MonthPeak | None
     billed_kw: float | None
     gross_eur: float | None
@@ -89,11 +90,11 @@ def build_capacity_panel(
 
     ``report``: ``import_cap_report_store.load()``. ``read_observe_peak`` and
     ``read_observe_baseline``: the hypothetical and the measured month peak over the observed
-    quarter hours, both needed in observe mode. Edibert errors (gap in the grid area's charges, unreadable
+    quarter hours, both needed in observe mode. Earnie-TarEd errors (gap in the grid area's charges, unreadable
     files) and a cap without mode are raised, not hidden.
     """
-    from data.edibert_slot_prices import EDIBERT_PRICING_KEY, grid_fee, tariff
-    from house_config.edibert_tariffs import (
+    from data.tared_slot_prices import TARED_PRICING_KEY, grid_fee, tariff
+    from house_config.tared_tariffs import (
         IMPORT,
         capacity_charge_for_month,
         capacity_charge_net_eur,
@@ -104,7 +105,7 @@ def build_capacity_panel(
     observe = mode == MODE_OBSERVE
     if observe and (read_observe_peak is None or read_observe_baseline is None):
         raise ValueError("Beobachtungsmodus: Monatsspitzen der Beobachtung nicht übergeben.")
-    ref = params.get(EDIBERT_PRICING_KEY) if isinstance(params, dict) else None
+    ref = params.get(TARED_PRICING_KEY) if isinstance(params, dict) else None
     fee = grid_fee(ref) if isinstance(ref, dict) else None
     first_day = now.date().replace(day=1)
     charge = capacity_charge_for_month(fee, first_day) if fee is not None else None
@@ -295,7 +296,10 @@ def _render_figures(panel: CapacityPanel) -> None:
         format_euro(panel.gross_eur)
         if panel.gross_eur is not None
         else f"mind. {format_euro(panel.minimum_gross_eur)}",
-        help="Leistungspreis des Monats bei der bisherigen Spitze, mit der USt des Bezugstarifs.",
+        help=(
+            "Leistungsabhängiges Netzentgelt des Monats bei der bisherigen Spitze, mit der USt "
+            "des Bezugstarifs."
+        ),
     )
     cols[3].metric(
         "Nächstes kW",
@@ -348,7 +352,7 @@ def _render_observe_figures(panel: CapacityPanel) -> None:
         "Ersparnis (geschätzt)",
         format_euro(panel.saving_gross_eur) if panel.saving_gross_eur is not None else "unbekannt",
         help=(
-            "Leistungspreis bei der Spitze ohne Earnie minus Leistungspreis bei der Spitze mit "
+            "Leistungsentgelt bei der Spitze ohne Earnie minus Leistungsentgelt bei der Spitze mit "
             "Earnie, beide seit Beginn der Beobachtung (brutto)."
         ),
     )
@@ -394,11 +398,11 @@ def _render_cap(panel: CapacityPanel) -> None:
     for note in panel.cap_notes:
         st.info(note)
     if panel.planning_limit_kw is None:
-        st.caption(f"Bezugsgrenze {_kw(cap.cap_kw)}, Reserve {_kw(cap.margin_kw)}.")
+        st.caption(f"Bezugsgrenze {_kw(cap.cap_kw)}, Sicherheitsmarge {_kw(cap.margin_kw)}.")
         return
     planned = "der Vergleichsplan rechnet" if panel.observe else "geplant wird"
     text = (
-        f"Bezugsgrenze {_kw(cap.cap_kw)}, Reserve {_kw(cap.margin_kw)}: "
+        f"Bezugsgrenze {_kw(cap.cap_kw)}, Sicherheitsmarge {_kw(cap.margin_kw)}: "
         f"{planned} bis {_kw(panel.planning_limit_kw)}."
     )
     ratchet = panel.observe_peak if panel.observe else panel.peak
@@ -469,7 +473,7 @@ def _render_report(panel: CapacityPanel) -> None:
 
 
 def render_capacity_panel(panel: CapacityPanel) -> None:
-    st.subheader("Leistungspreis")
+    st.subheader("Leistungsabhängiges Netzentgelt")
     if panel.charge is not None:
         _render_figures(panel)
         if panel.observe:
@@ -484,7 +488,12 @@ def load_capacity_panel(now: datetime | None = None) -> CapacityPanel | None:
     """The block for the current Live configuration; ``None`` during onboarding or without both."""
     import config
     from runtime_store import import_cap_report_store
-    from runtime_store.capacity_peak_store import month_peak, observe_baseline_path, observe_path
+    from runtime_store.capacity_peak_store import (
+        month_peak,
+        observe_baseline_path,
+        observe_path,
+        planning_now,
+    )
 
     if config.is_runtime_params_deferred():
         return None
@@ -492,7 +501,7 @@ def load_capacity_panel(now: datetime | None = None) -> CapacityPanel | None:
     baseline_file = observe_baseline_path()
     return build_capacity_panel(
         config.get_resolved_runtime_settings(),
-        now or datetime.now(),
+        planning_now(now),
         read_peak=month_peak,
         report=import_cap_report_store.load(),
         read_observe_peak=lambda month: month_peak(month, path=observe_file),
@@ -512,5 +521,5 @@ def render_capacity_charge_panel(
                 render_capacity_panel(panel)
     except Exception as exc:  # noqa: BLE001 — shown to the user, the Monitor must still render
         with placeholder.container():
-            st.subheader("Leistungspreis")
-            st.error(f"Leistungspreis kann nicht angezeigt werden: {exc}")
+            st.subheader("Leistungsabhängiges Netzentgelt")
+            st.error(f"Leistungsabhängiges Netzentgelt kann nicht angezeigt werden: {exc}")

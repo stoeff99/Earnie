@@ -71,10 +71,6 @@ def resolve_rolling_window(anchor_end: datetime, *, days: int) -> TimeWindow:
     return TimeWindow(start=start, end=anchor_end, kind=_kind_for_days(days))
 
 
-def resolve_rolling_kind_window(anchor_end: datetime, kind: PeriodKind) -> TimeWindow:
-    return resolve_rolling_window(anchor_end, days=rolling_days(kind))
-
-
 def timestamp_in_window(ts: datetime, window: TimeWindow) -> bool:
     if window.kind == PeriodKind.ISO_WEEK and window.iso_year is not None:
         return ts.isocalendar()[:2] == (window.iso_year, window.iso_week)
@@ -219,10 +215,24 @@ def window_containing_date(
     windows: list[TimeWindow],
     day: date,
 ) -> TimeWindow | None:
+    """Window holding the largest part of ``day`` (first one on a tie); None outside all.
+
+    Rolling windows share their boundary day: the first match alone could be the window
+    that holds only the first hour of the day.
+    """
+    day_start = datetime.combine(day, time.min)
+    day_end = day_start + timedelta(days=1)
+    best: TimeWindow | None = None
+    best_overlap = -1.0
     for window in windows:
-        if window.start.date() <= day <= window.end.date():
-            return window
-    return None
+        if not window.start.date() <= day <= window.end.date():
+            continue
+        start = max(window.start.replace(tzinfo=None), day_start)
+        end = min(window.end.replace(tzinfo=None), day_end)
+        overlap = max((end - start).total_seconds(), 0.0)
+        if overlap > best_overlap:
+            best, best_overlap = window, overlap
+    return best
 
 
 def _dedupe_windows(windows: list[TimeWindow]) -> list[TimeWindow]:

@@ -117,7 +117,8 @@ def s2_zone_help_text(*, include_soc_plausibility: bool = False) -> str:
             "Kalender-Icon für Datum (nur mit Log-Daten)"
         )
     base = (
-        "Hintergrund: grau = Vergangenheit · neutral = aktuelle Stunde · "
+        "Hintergrund: grau = Vergangenheit · "
+        "neutral = Plan ab Jetzt mit veröffentlichten Preisen · "
         "grün = extrapolierte Preise · "
         f"{nav_hint}\n\n"
         "**Soll/Ist-Icons** (nur grauer Log-Bereich): "
@@ -133,8 +134,7 @@ def s2_zone_help_text(*, include_soc_plausibility: bool = False) -> str:
         "SoC BL Ziel = gleiche Flex-Energie wie die Optimierung, aber Profilform "
         "und Batterie nur aus PV-Überschuss. "
         "Abstand BL Ziel → SoC = Lastverschiebung und/oder andere Batteriestrategie "
-        "(z. B. Netzladen/Entladen). "
-        "Umrandete Flex-Balken (Original-Schedule) = wo Flex laut BL-Ziel gelaufen wäre."
+        "(z. B. Netzladen/Entladen)."
     )
 
 
@@ -236,6 +236,3 @@ def render_s2_nav_buttons(now: datetime | None = None) -> None:
             _apply_s2_nav_state(new_cycle, new_segment)
 
 
-def render_s2_navigation(now: datetime | None = None) -> None:
-    """SA-Segment- und Zyklus-Navigation für Sunset-2-Sunset (Legacy)."""
-    render_s2_nav_buttons(now=now)

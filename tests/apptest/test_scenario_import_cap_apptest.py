@@ -7,6 +7,8 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from tests.apptest.helpers import open_scenario, scenario_row_labels
+
 from tests.apptest.fields import SCENARIO_ID, SCENARIO_RADIO_LABEL
 
 _SCRIPT = Path(__file__).parent / "scripts" / "run_page_scenario_editor.py"
@@ -19,7 +21,7 @@ _PROFILE = f"{SCENARIO_ID}__scenario_profile"
 
 def _session() -> AppTest:
     at = AppTest.from_file(str(_SCRIPT), default_timeout=_TIMEOUT_S).run()
-    at.radio(key="scenario_select").set_value(SCENARIO_RADIO_LABEL).run()
+    open_scenario(at, SCENARIO_RADIO_LABEL)
     assert not at.exception
     return at
 
@@ -48,7 +50,7 @@ def _add_capacity_charge(**overrides) -> None:
 def test_without_a_cap_nothing_is_stored():
     at = _session()
     assert at.number_input(key=_CAP).value is None
-    assert at.number_input(key=_MARGIN).value == 0.3
+    assert at.number_input(key=_MARGIN).value == 0.5
     assert at.number_input(key=_MARGIN).disabled
     assert "import_cap_kw" not in _stored()
     assert "import_cap_margin_kw" not in _stored()
@@ -59,7 +61,7 @@ def test_cap_is_stored_with_the_proposed_margin_and_survives_a_new_session():
     at.number_input(key=_CAP).set_value(5.0).run()
     assert not at.exception
     assert _stored()["import_cap_kw"] == 5.0
-    assert _stored()["import_cap_margin_kw"] == 0.3
+    assert _stored()["import_cap_margin_kw"] == 0.5
     again = _session()
     assert again.number_input(key=_CAP).value == 5.0
     assert not again.number_input(key=_MARGIN).disabled
@@ -68,9 +70,9 @@ def test_cap_is_stored_with_the_proposed_margin_and_survives_a_new_session():
 def test_margin_change_is_stored():
     at = _session()
     at.number_input(key=_CAP).set_value(5.0).run()
-    at.number_input(key=_MARGIN).set_value(0.5).run()
+    at.number_input(key=_MARGIN).set_value(0.8).run()
     assert not at.exception
-    assert _stored()["import_cap_margin_kw"] == 0.5
+    assert _stored()["import_cap_margin_kw"] == 0.8
 
 
 def test_clearing_the_cap_removes_both_keys():
@@ -89,7 +91,7 @@ def test_margin_not_below_the_cap_is_refused_and_not_stored():
     at.number_input(key=_MARGIN).set_value(5.0).run()
     assert not at.exception
     assert any("kleiner als" in item.value for item in at.error)
-    assert _stored()["import_cap_margin_kw"] == 0.3
+    assert _stored()["import_cap_margin_kw"] == 0.5
 
 
 def test_cap_without_house_profile_is_refused_and_not_stored():
@@ -130,9 +132,9 @@ def test_stored_cap_does_not_mark_the_form_as_edited():
     at = _session()
     at.number_input(key=_CAP).set_value(5.0).run()
     at = _session()
-    labels = at.radio(key="scenario_select").options
+    labels = scenario_row_labels(at)
     other = next(option for option in labels if option != SCENARIO_RADIO_LABEL)
-    at.radio(key="scenario_select").set_value(other).run()
+    open_scenario(at, other)
     assert not at.exception
     assert not [button for button in at.button if button.key == "scenario_switch_cancel"]
 

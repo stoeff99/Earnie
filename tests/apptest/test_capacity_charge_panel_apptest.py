@@ -71,7 +71,7 @@ def test_nothing_to_show_renders_nothing():
 
 def test_a_known_month_shows_peak_billed_amount_and_next_kw(tmp_path: Path):
     app = _run(_panel({**_params(tmp_path, [_charge()]), **CAP}, month_peak(3.0), {"plan": _plan(), "measured": {}}))
-    assert [item.value for item in app.subheader] == ["Leistungspreis"]
+    assert [item.value for item in app.subheader] == ["Leistungsabhängiges Netzentgelt"]
     metrics = _metrics(app)
     assert list(metrics) == ["Monatsspitze", "Abgerechnet", "Bisher (brutto)", "Nächstes kW"]
     assert "3" in metrics["Monatsspitze"] and "kW" in metrics["Monatsspitze"]
@@ -82,6 +82,14 @@ def test_a_known_month_shows_peak_billed_amount_and_next_kw(tmp_path: Path):
     assert "hält die Bezugsgrenze" in captions
     assert not app.warning
     assert not app.expander
+
+
+def test_the_cap_line_names_the_margin_like_the_scenario_form(tmp_path: Path):
+    # The scenario form calls the field "Sicherheitsmarge"; "Reserve" is the virtual reserve.
+    app = _run(_panel({**_params(tmp_path, [_charge()]), **CAP}, month_peak(3.0), {"plan": _plan(), "measured": {}}))
+    cap_line = next(item.value for item in app.caption if item.value.startswith("Bezugsgrenze"))
+    assert "Sicherheitsmarge" in cap_line
+    assert "Reserve" not in cap_line
 
 
 def test_an_unknown_month_says_so_and_never_shows_zero(tmp_path: Path):
@@ -137,5 +145,5 @@ def test_an_inactive_month_shows_only_the_notice(tmp_path: Path):
 def test_a_read_error_is_shown_in_the_block():
     app = AppTest.from_function(_render_failing).run(timeout=60)
     assert not app.exception
-    assert [item.value for item in app.subheader] == ["Leistungspreis"]
+    assert [item.value for item in app.subheader] == ["Leistungsabhängiges Netzentgelt"]
     assert "Netzbereich kaputt" in app.error[0].value

@@ -1,9 +1,9 @@
 """External import prices from an MQTT feed (EKZ dynamic tariff, 15-min intervals).
 
 The feed replaces the EPEX market price of exactly one user spot tariff
-(``ehal.mqtt.price_tariff_id``); Edibert still applies that tariff's markup, fee and VAT.
+(``ehal.mqtt.price_tariff_id``); Earnie-TarEd still applies that tariff's markup, fee and VAT.
 The EKZ series already contains grid use and levies, so that tariff gets no
-``netznutzung`` on top (see :mod:`data.edibert_slot_prices`).
+``netznutzung`` on top (see :mod:`data.tared_slot_prices`).
 
 Slots the feed has not published yet are estimated from EPEX with a linear fit
 ``external ≈ a + b · EPEX`` over stored (EPEX, external) pairs of the same slots. Too few

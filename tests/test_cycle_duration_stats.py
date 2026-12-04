@@ -167,26 +167,6 @@ def test_prune_drops_records_beyond_retention(runtime):
     assert ticks == [keep["tick"], now.isoformat()]
 
 
-def test_damaged_line_is_moved_aside_and_reported(runtime, caplog):
-    path = stats_path()
-    a = {"tick": "2026-10-15T09:00:00", "on_time": True}
-    b = {"tick": "2026-10-15T09:15:00", "on_time": True}
-    path.write_bytes(
-        json.dumps(a).encode() + b"\n" + b"\x00" * 64 + b"\n"
-        + b'{"tick": "2026-10-15T09:0' + b"\n" + json.dumps(b).encode() + b"\n"
-    )
-    with caplog.at_level(logging.ERROR, logger="cycle_stats"):
-        rows = load_records()
-    assert rows == [a, b]
-    assert "2 beschädigte Zeile(n)" in caplog.text and "Zeile 2, 3" in caplog.text
-    assert [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] == [a, b]
-    assert stats_mod.damaged_path(path).read_bytes().count(b"\n") == 2
-    caplog.clear()
-    with caplog.at_level(logging.ERROR, logger="cycle_stats"):
-        assert load_records() == [a, b]
-    assert caplog.text == ""
-
-
 def test_prune_due_with_damaged_line_does_not_raise(runtime):
     """Regression: a NUL line from a cut-off write crashed every live cycle once pruning was due."""
     path = stats_path()
@@ -207,7 +187,6 @@ def test_prune_with_damaged_first_line(runtime):
     path.write_bytes(b"\x00\x00\x00\n" + json.dumps(keep).encode() + b"\n")
     stats_mod.append_record({"tick": now.isoformat(), "on_time": True})
     assert [row["tick"] for row in load_records()] == [keep["tick"], now.isoformat()]
-    assert stats_mod.damaged_path(path).is_file()
 
 
 def test_regular_cycle_logs_punctuality_line(runtime, caplog):
@@ -270,3 +249,51 @@ def test_early_start_punctuality_line_shows_lead_and_ready(runtime, caplog):
     line = next(r.getMessage() for r in caplog.records if "Pünktlichkeit" in r.getMessage())
     assert "Vorlauf 60 s" in line
     assert "Plan fertig" in line
+
+
+def test_load_records_skips_unreadable_lines_with_warning(runtime, caplog):
+    """Regression (review 2026-11-28 runtime_store 1): a truncated line glued to the
+    next append must not make load_records raise after every cycle."""
+    path = stats_path()
+    good = {"tick": "2026-11-28T09:00:00", "on_time": True}
+    path.write_text(
+        json.dumps(good) + "\n"
+        + '{"tick": "2026-11-28T09:15:00", "on_ti{"tick": "x"}\n'
+        + "[1, 2]\n"
+        + json.dumps({"on_time": True}) + "\n"
+        + json.dumps(good) + "\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING, logger="cycle_stats"):
+        rows = load_records()
+    assert rows == [good, good]
+    assert "3 unreadable line(s)" in caplog.text
+    assert "line 2, 3, 4" in caplog.text
+
+
+def test_prune_with_unreadable_first_line_rewrites_without_it(runtime, caplog):
+    """Regression (review 2026-11-28 runtime_store 1): _prune_if_due ran in the
+    finally of cycle_stats_session and raised on an unreadable first line."""
+    path = stats_path()
+    now = datetime(2026, 10, 15, 9, 0)
+    old = {"tick": (now - timedelta(days=9)).isoformat()}
+    keep = {"tick": (now - timedelta(days=1)).isoformat()}
+    path.write_text(
+        '{"tick": "2026-10-0\n' + json.dumps(old) + "\n" + json.dumps(keep) + "\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING, logger="cycle_stats"):
+        stats_mod.append_record({"tick": now.isoformat()})
+    assert "1 unreadable line(s)" in caplog.text
+    assert [json.loads(line)["tick"] for line in path.read_text(encoding="utf-8").splitlines()] == [
+        keep["tick"],
+        now.isoformat(),
+    ]
+
+
+def test_session_with_unreadable_old_line_does_not_raise(runtime):
+    path = stats_path()
+    path.write_text('{"tick": "2020-01-01T00:00:00", "on_t\n', encoding="utf-8")
+    with cycle_stats_session(trigger=TRIGGER_QH, version="test") as stats:
+        mark_writes_done()
+    assert [row["outcome"] for row in load_records()] == [OUTCOME_OK]

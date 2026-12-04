@@ -12,7 +12,6 @@ import plotly.graph_objects as go
 
 from data.planning_window import UiChartWindow
 from optimizer.deviation_eval import DeviationEvent
-from ui.number_format import localized_figure
 from ui.chart_decorations import (
     ChartSunMarkers,
     _add_deviation_markers,
@@ -44,7 +43,7 @@ from ui.chart_legend_mobile import (
 )
 from ui.help_hint import render_title_with_help
 from house_config.currency_display import active_units
-from ui.s2_viewport import is_phone_request
+from ui.chart_aspect import render_plotly_with_aspect
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +59,6 @@ def add_power_traces(
     matrix: list[dict] | None = None,
     chart_window: UiChartWindow | None = None,
     chart_zones=None,
-    matched_baseline_df: pd.DataFrame | None = None,
-    show_soc_plausibility: bool = False,
-    history_slot_count: int | None = None,
 ) -> None:
     from house_config.known_chart_display import apply_known_generic_to_dataframe
 
@@ -77,7 +73,6 @@ def add_power_traces(
 
     from ui.chart_flow_balance import (
         add_flow_balance_traces,
-        add_matched_flex_ghost_traces,
         build_flow_balance_slots_from_df,
     )
 
@@ -92,13 +87,6 @@ def add_power_traces(
         flex_consumers=active_consumers,
         chart_zones=chart_zones,
     )
-    if show_soc_plausibility:
-        add_matched_flex_ghost_traces(
-            fig,
-            matched_baseline_df,
-            axis,
-            history_slot_count=history_slot_count,
-        )
 
 
 @dataclass(frozen=True)
@@ -140,9 +128,6 @@ def _add_power_layer(
         matrix=options.optimization_matrix,
         chart_window=options.chart_window,
         chart_zones=options.chart_zones,
-        matched_baseline_df=options.matched_baseline_df,
-        show_soc_plausibility=options.show_soc_plausibility,
-        history_slot_count=options.history_slot_count,
     )
     if options.pv_compare_series:
         from ui.chart_pv_compare import add_pv_compare_traces
@@ -329,11 +314,6 @@ def build_power_soc_chart_figure(
     return fig
 
 
-# Chart 1 on desktop and tablet: twice Plotly's default height (450 px). Phones keep the
-# default, the chart would otherwise be taller than the screen.
-CHART1_DESKTOP_HEIGHT_PX = 900
-
-
 def render_power_soc_chart(
     df: pd.DataFrame,
     baseline_df: pd.DataFrame | None = None,
@@ -384,13 +364,14 @@ def render_power_soc_chart(
         slot_shadow_soc=slot_shadow_soc,
         pv_compare_series=pv_compare_series,
     )
-    if not is_phone_request():
-        fig.update_layout(height=CHART1_DESKTOP_HEIGHT_PX)
     plotly_kwargs: dict = {"width": "stretch"}
     if chart_key:
         plotly_kwargs["key"] = chart_key
     inject_mobile_legend_css()
-    st.plotly_chart(localized_figure(fig), **plotly_kwargs)
+    # Width:height from ui.chart_aspect_ratios.chart1 (phones: Plotly default height).
+    render_plotly_with_aspect(
+        fig, chart_id="chart1", instance=chart_key or "", **plotly_kwargs
+    )
     render_collapsible_legend_from_figure(fig)
 
 

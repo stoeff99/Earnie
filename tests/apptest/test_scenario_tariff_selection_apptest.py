@@ -1,6 +1,6 @@
-"""Tarifauswahl im Szenarienkonfigurator (Edibert P7 S5, Fälle TE1–TE3, TE6 und D6).
+"""Tarifauswahl im Szenarienkonfigurator (Earnie-TarEd P7 S5, Fälle TE1–TE3, TE6 und D6).
 
-Die Auswahl bleibt in Earnie (P7 D1); der Editor-Teil (TE4, Speicherpfad) ist in Edibert getestet.
+Die Auswahl bleibt in Earnie (P7 D1); der Editor-Teil (TE4, Speicherpfad) ist in Earnie-TarEd getestet.
 Szenario ``entity_test`` (Hausprofil ``test_home``, AT): Bezug ``fixed_25ct``, Einspeisung
 ``monthly_test``.
 """
@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
+from tests.apptest.helpers import open_scenario
+
 from tests.apptest.fields import SCENARIO_ID, SCENARIO_RADIO_LABEL
 
 _SCRIPT = Path(__file__).parent / "scripts" / "run_page_scenario_editor.py"
@@ -24,7 +26,7 @@ _USER_FIXED_LABEL = "Eigener Festpreis"
 
 def _session(radio_label: str = SCENARIO_RADIO_LABEL) -> AppTest:
     at = AppTest.from_file(str(_SCRIPT), default_timeout=_TIMEOUT_S).run()
-    at.radio(key="scenario_select").set_value(radio_label).run()
+    open_scenario(at, radio_label)
     assert not at.exception
     return at
 
@@ -100,14 +102,17 @@ def test_te2_manual_land_filter_stays_while_the_profile_stays():
 # --- TE3: own fixed price ---------------------------------------------------------------
 
 
-def test_te3_own_fixed_price_shows_the_default_and_hides_when_deselected():
+def test_te3_own_fixed_price_starts_empty_and_hides_when_deselected():
+    """ui/ review 2026-11-22: no invented 20 ct; nothing is saved until a price is entered."""
     at = _session()
     catalog_pick = at.selectbox(key=_P + "scenario_import").value
     assert not [n for n in at.number_input if n.key == _P + "scenario_user_import_cent"]
     at.selectbox(key=_P + "scenario_import").set_value(_user_fixed_option(at, _P + "scenario_import")).run()
     assert not at.exception
     cent = at.number_input(key=_P + "scenario_user_import_cent")
-    assert cent.value == 20.0
+    assert cent.value is None
+    assert any("Bezugspreis des eigenen Festpreises fehlt" in w.value for w in at.warning)
+    assert _stored_settings().get("import_tariff_id") != "__user_fixed__"
     cent.set_value(31.5).run()
     settings = _stored_settings()
     assert (settings["import_tariff_id"], settings["user_import_cent_kwh"]) == ("__user_fixed__", 31.5)
@@ -140,7 +145,9 @@ def test_te6_scenario_switch_keeps_no_values_of_the_previous_scenario():
     at = _session()
     at.selectbox(key=_P + "scenario_tariff_land").set_value("CH").run()
     at.selectbox(key=_P + "scenario_import").set_value(_user_fixed_option(at, _P + "scenario_import")).run()
-    at.radio(key="scenario_select").set_value(other).run()
+    # The own fixed price starts empty: enter one so the form is saved, not held as dirty.
+    at.number_input(key=_P + "scenario_user_import_cent").set_value(31.5).run()
+    open_scenario(at, other)
     assert not at.exception
     shown = {
         sb.key.removeprefix("fixture_5kwh_fixed__"): sb.value

@@ -131,7 +131,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--id",
         dest="intake_id",
         default=None,
-        help="Case id for --intake (REG-<issue>-<slug>).",
+        help="Case id for --intake (REG-<issue>-<slug>, or REG-O-<slug> for the maintainer's own plant).",
     )
     parser.add_argument(
         "--private",
@@ -267,6 +267,7 @@ def _run_one_case_payload(payload: dict[str, Any]) -> dict[str, Any]:
         out_path.write_text(
             json.dumps(expected, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
+            newline="\n",  # LF on every OS, like the repository (.gitattributes)
         )
         return {
             "case_id": case.id,
@@ -306,7 +307,7 @@ def _run_intake(args: argparse.Namespace) -> int:
     from tests.regression.intake import IntakeError, intake_debug_dump
 
     if not args.intake_id:
-        print("--intake requires --id REG-<issue>-<slug>", file=sys.stderr)
+        print("--intake requires --id REG-<issue>-<slug> or REG-O-<slug>", file=sys.stderr)
         return 2
     try:
         case_dir = intake_debug_dump(
@@ -370,6 +371,7 @@ def _backfill_baselines(cases: list[Any]) -> int:
         expected_path.write_text(
             json.dumps(updated, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
+            newline="\n",  # LF on every OS, like the repository (.gitattributes)
         )
         print(f"{case.id}: baseline {baseline['git_sha'][:8]} ({baseline['recorded_at']})")
     return 0

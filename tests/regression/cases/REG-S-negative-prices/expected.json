@@ -1,6 +1,6 @@
 {
   "engine": {
-    "earnie_version": "2.8.0-dev.20",
+    "earnie_version": "2.8.0-dev.48",
     "solver": "highs",
     "solver_mode": "strict",
     "highspy": "1.15.1",
@@ -14,8 +14,8 @@
   "metrics": {
     "status_optimal": 1,
     "n_slots": 96,
-    "cost_euro": -0.38592389461568005,
-    "objective_raw": -38.592389461568004,
+    "cost_euro": -0.385923894615567,
+    "objective_raw": -38.5923894615567,
     "mode": 0,
     "target_power_kw": 0.0,
     "battery_plan_kw": -0.151,
@@ -29,8 +29,8 @@
     "diff_slots": null
   },
   "baseline": {
-    "git_sha": "98dbacaf3695cde5f36b4c3dddd1f891b722913a",
-    "recorded_at": "2026-11-15T19:38:19Z",
+    "git_sha": "ea9a68fdadebefebe7c5d84e82ed62a395b18cc5",
+    "recorded_at": "2026-11-29T17:52:10Z",
     "source": "update-golden"
   },
   "inputs": {

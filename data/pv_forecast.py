@@ -1,9 +1,11 @@
 # pv_forecast.py
-"""PV forecast per PV system: forecast.solar, else Open-Meteo tilted irradiance.
+"""PV forecast per PV system: forecast.solar and Open-Meteo tilted irradiance.
 
-Order per system: forecast.solar (API, in-memory cache, disk cache across restarts,
-Shadow: Prod feed) → Open-Meteo ``global_tilted_irradiance`` for the system's tilt and
-azimuth → :class:`PvForecastUnavailableError` (the cycle aborts; no invented curve).
+Order per system (``plant.pv_forecast_source``, default forecast.solar first): the primary
+source, then the other one, then :class:`PvForecastUnavailableError` (the cycle aborts; no
+invented curve). forecast.solar: API, in-memory cache, disk cache across restarts, Shadow:
+Prod feed. Open-Meteo: ``global_tilted_irradiance`` (model ``best_match``) for the system's
+tilt and azimuth.
 """
 import json
 import logging
@@ -20,6 +22,17 @@ from runtime_store.persist_paths import runtime_path
 from runtime_store.planning_clock import planning_now
 
 logger = logging.getLogger(__name__)
+# Pure helpers live in ``data.pv_forecast_curve``; re-exported (tests call ``pf.<name>``).
+from data.pv_forecast_curve import (  # noqa: F401
+    _as_naive_local,
+    _as_planning_naive,
+    _curve_mean_kw,
+    _forecast_solar_curve,
+    _map_hourly_data_to_vector,
+    _parse_retry_at,
+    _safe_body,
+    _uncovered_daylight_days,
+)
 
 SOURCE_FORECAST_SOLAR = "forecast_solar"
 SOURCE_OPEN_METEO = "open_meteo"
@@ -42,44 +55,12 @@ _DISK_CACHE_CHECKED_URLS: set[str] = set()
 _RATE_LIMIT_RETRY_AT: Optional[datetime] = None
 _LAST_FETCH_SOURCE: str = "api"
 _SOURCE_BY_SYSTEM: dict[str, str] = {}
+# Primary source of the last multi-system call (``plant.pv_forecast_source``).
+_PRIMARY_SOURCE: str = SOURCE_FORECAST_SOLAR
 
 
 class PvForecastUnavailableError(RuntimeError):
     """Neither forecast.solar nor Open-Meteo delivered a forecast for a PV system."""
-
-
-def _as_naive_local(value: datetime) -> datetime:
-    """Normalize aware API timestamps for comparison with ``datetime.now()``."""
-    if value.tzinfo is None:
-        return value
-    return value.astimezone().replace(tzinfo=None)
-
-
-def _parse_retry_at(response: requests.Response) -> Optional[datetime]:
-    """Liest Retry-At aus Header oder JSON-Body einer 429-Antwort."""
-    header_value = response.headers.get("X-Ratelimit-Retry-At")
-    if header_value:
-        try:
-            return _as_naive_local(datetime.fromisoformat(header_value.strip()))
-        except ValueError:
-            pass
-
-    try:
-        payload = response.json()
-    except ValueError:
-        return None
-    if not isinstance(payload, dict):
-        return None
-
-    message = payload.get("message") or {}
-    ratelimit = message.get("ratelimit") or {}
-    retry_at = ratelimit.get("retry-at")
-    if not retry_at:
-        return None
-    try:
-        return _as_naive_local(datetime.fromisoformat(str(retry_at).strip()))
-    except ValueError:
-        return None
 
 
 def get_api_status() -> dict:
@@ -90,8 +71,12 @@ def get_api_status() -> dict:
         "source": _LAST_FETCH_SOURCE,
         "cache_available": bool(_CACHED_HOURLY_WATTS_BY_URL),
         "source_by_system": dict(_SOURCE_BY_SYSTEM),
-        "open_meteo_systems": sorted(
-            sid for sid, src in _SOURCE_BY_SYSTEM.items() if src == SOURCE_OPEN_METEO
+        "primary_source": _PRIMARY_SOURCE,
+        # Systems planned with the substitute because the primary source had no data.
+        "substituted_systems": sorted(
+            sid
+            for sid, src in _SOURCE_BY_SYSTEM.items()
+            if src not in (_PRIMARY_SOURCE, SOURCE_NONE)
         ),
     }
 
@@ -395,13 +380,6 @@ def _shadow_url_hash(url: str) -> str:
     return url_hash(url)
 
 
-def _safe_body(response) -> object:
-    try:
-        return response.json()
-    except ValueError:
-        return getattr(response, "text", None)
-
-
 def _shadow_ext_record(
     key: str,
     *,
@@ -413,105 +391,6 @@ def _shadow_ext_record(
     from runtime_store.shadow.transport import safe_record
 
     safe_record(key, ok=ok, payload=payload, status=status, error=error)
-
-
-def _forecast_solar_curve(hourly_watts: dict) -> list[tuple[datetime, float]]:
-    """forecast.solar ``watts`` as (local time, W) points, sorted by time."""
-    return sorted(
-        (datetime.strptime(key, "%Y-%m-%d %H:%M:%S"), float(watts))
-        for key, watts in hourly_watts.items()
-    )
-
-
-def _curve_mean_kw(
-    curve: list[tuple[datetime, float]], start: datetime, end: datetime
-) -> float:
-    """Mean kW over [start, end) of the piecewise linear curve (0 outside its points)."""
-    area_wh = 0.0
-    for (t0, w0), (t1, w1) in zip(curve, curve[1:]):
-        lo, hi = max(t0, start), min(t1, end)
-        if hi <= lo:
-            continue
-        span_s = (t1 - t0).total_seconds()
-        w_lo = w0 + (w1 - w0) * (lo - t0).total_seconds() / span_s
-        w_hi = w0 + (w1 - w0) * (hi - t0).total_seconds() / span_s
-        area_wh += (w_lo + w_hi) / 2.0 * (hi - lo).total_seconds() / 3600.0
-    return area_wh / ((end - start).total_seconds() / 3600.0) / 1000.0
-
-
-def _map_hourly_data_to_vector(hourly_watts: dict, target_hours: list) -> tuple[list, bool]:
-    """Mean kW per target slot from forecast.solar ``watts``.
-
-    ``watts`` is the power **at** each timestamp (hours plus sunrise / sunset points);
-    forecast.solar's ``watt_hours_period`` is the trapezoid of these points. A slot gets
-    the trapezoid mean over its own interval, so hourly slots match the period energy
-    and QH slots follow the curve. Slots outside the points (night, beyond the data) get 0.
-    """
-    from optimizer.slot_duration import slot_step
-
-    curve = _forecast_solar_curve(hourly_watts)
-    first, last = curve[0][0], curve[-1][0]
-    starts = [dt.replace(tzinfo=None) for dt in target_hours]
-    pv_vector = [0.0] * len(starts)
-    success_count = 0
-
-    for idx, start in enumerate(starts):
-        if idx + 1 < len(starts):
-            end = starts[idx + 1]
-        elif idx > 0:
-            end = start + (start - starts[idx - 1])
-        else:
-            end = start + slot_step()
-        if end <= first or start >= last:
-            continue
-        pv_vector[idx] = round(_curve_mean_kw(curve, start, end), 3)
-        success_count += 1
-
-    if success_count > 0:
-        print(
-            f"[OK] PV-Ertragsprognose erfolgreich bereitgestellt "
-            f"({success_count}/{len(target_hours)} Slots gemappt. Max: {max(pv_vector)} kW)."
-        )
-        return pv_vector, True
-
-    return pv_vector, False
-
-
-def _uncovered_daylight_days(
-    hourly_watts: dict,
-    target_hours: list,
-    *,
-    lat: float,
-    lon: float,
-) -> list:
-    """Days with daylight slots in *target_hours* that the forecast.solar data has no point on.
-
-    Such slots would map to 0 kW like the night; the system then takes Open-Meteo instead.
-    """
-    from data.planning_window import official_sun_times
-
-    tz_name = config.get_planning_timezone()
-    covered = {stamp.date() for stamp, _ in _forecast_solar_curve(hourly_watts)}
-    uncovered = []
-    for day in sorted({dt.date() for dt in target_hours}):
-        if day in covered:
-            continue
-        sunrise, sunset = official_sun_times(day, lat, lon, tz_name)
-        sunrise, sunset = sunrise.replace(tzinfo=None), sunset.replace(tzinfo=None)
-        if any(
-            dt.date() == day and sunrise < _as_planning_naive(dt, tz_name) < sunset
-            for dt in target_hours
-        ):
-            uncovered.append(day)
-    return uncovered
-
-
-def _as_planning_naive(value: datetime, tz_name: str) -> datetime:
-    if value.tzinfo is None:
-        return value
-    from zoneinfo import ZoneInfo
-
-    return value.astimezone(ZoneInfo(tz_name)).replace(tzinfo=None)
 
 
 def _open_meteo_pv_vector(
@@ -555,6 +434,50 @@ def _open_meteo_pv_vector(
     return [kw_by_hour[floor_to_hour_slot(dt)] for dt in target_hours]
 
 
+class _SourceFailed(Exception):
+    """One source delivered nothing usable for a PV system; the message says why."""
+
+
+def _forecast_solar_vector(
+    *, lat: float, lon: float, tilt: float, azimuth: float, kwp: float, target_hours: list, shading
+) -> list[float]:
+    """forecast.solar kW per target hour; :class:`_SourceFailed` when it has no usable data."""
+    url = _forecast_solar_url(
+        lat=lat, lon=lon, tilt=tilt, azimuth=azimuth, kwp=kwp, shading=shading
+    )
+    hourly_watts = _check_and_fetch_api_data(url, kwp)
+    if not hourly_watts:
+        raise _SourceFailed(f"keine Daten (Quelle {_LAST_FETCH_SOURCE})")
+    uncovered = _uncovered_daylight_days(hourly_watts, target_hours, lat=lat, lon=lon)
+    if uncovered:
+        raise _SourceFailed(
+            "Daten decken die Tage mit Tageslicht nicht ab "
+            f"({', '.join(day.isoformat() for day in uncovered)} fehlen, "
+            f"Quelle {_LAST_FETCH_SOURCE})"
+        )
+    pv_vector, success = _map_hourly_data_to_vector(hourly_watts, target_hours)
+    if not success:
+        raise _SourceFailed(
+            f"Daten ohne passende Zeitstempel für {len(target_hours)} Zielstunden "
+            f"(Quelle {_LAST_FETCH_SOURCE})"
+        )
+    return pv_vector
+
+
+def _open_meteo_attempt(**kwargs) -> list[float]:
+    from data.outdoor_forecast import RecordedIrradianceMissing
+
+    try:
+        return _open_meteo_pv_vector(**kwargs)
+    except RecordedIrradianceMissing:
+        raise  # replay of a recording that lacks this series: fail loud, no source switch
+    except Exception as exc:  # any failure of the substitute is reported, never swallowed
+        raise _SourceFailed(str(exc)) from exc
+
+
+_SOURCE_NAMES = {SOURCE_FORECAST_SOLAR: "forecast.solar", SOURCE_OPEN_METEO: "Open-Meteo"}
+
+
 def _forecast_one_system(
     *,
     lat: float,
@@ -564,64 +487,54 @@ def _forecast_one_system(
     kwp: float,
     target_hours: list,
     shading,
+    primary: str,
 ) -> tuple[list[float], str]:
     """Returns (vector, source); raises :class:`PvForecastUnavailableError`.
 
+    ``primary`` (``plant.pv_forecast_source``) is asked first, the other source only when
+    it delivers nothing usable for this system.
+
     ``shading``: the Live profile's manual horizon or None. Without it forecast.solar uses
     its own PVGIS terrain horizon and the URL is the one from before SUSI P3a-2; with it the
-    URL carries ``?horizon=`` (which replaces that terrain horizon) and the Open-Meteo
-    substitute shades the beam with the same line.
+    URL carries ``?horizon=`` (which replaces that terrain horizon) and Open-Meteo shades
+    the beam with the same line.
     """
+    from house_config.pv_forecast_source import substitute_source
+
     if kwp <= 0.0:
         return [0.0] * len(target_hours), SOURCE_NONE
 
-    url = _forecast_solar_url(
-        lat=lat, lon=lon, tilt=tilt, azimuth=azimuth, kwp=kwp, shading=shading
+    kwargs = dict(
+        lat=lat,
+        lon=lon,
+        tilt=tilt,
+        azimuth=azimuth,
+        kwp=kwp,
+        target_hours=target_hours,
+        shading=shading,
     )
-    hourly_watts = _check_and_fetch_api_data(url, kwp)
-    if hourly_watts:
-        uncovered = _uncovered_daylight_days(hourly_watts, target_hours, lat=lat, lon=lon)
-        pv_vector, success = (
-            _map_hourly_data_to_vector(hourly_watts, target_hours)
-            if not uncovered
-            else ([], False)
-        )
-        if success:
-            return pv_vector, SOURCE_FORECAST_SOLAR
-        if uncovered:
-            reason = (
-                "Daten decken die Tage mit Tageslicht nicht ab "
-                f"({', '.join(day.isoformat() for day in uncovered)} fehlen, "
-                f"Quelle {_LAST_FETCH_SOURCE})"
-            )
-        else:
-            reason = (
-                f"Daten ohne passende Zeitstempel für {len(target_hours)} Zielstunden "
-                f"(Quelle {_LAST_FETCH_SOURCE})"
-            )
-    else:
-        reason = f"keine Daten (Quelle {_LAST_FETCH_SOURCE})"
-
-    print(
-        f"[WARN] forecast.solar: {reason} — PV-Prognose für Neigung {tilt}°, "
-        f"Azimut {azimuth}° aus Open-Meteo-Einstrahlung."
+    attempts = {
+        SOURCE_FORECAST_SOLAR: _forecast_solar_vector,
+        SOURCE_OPEN_METEO: _open_meteo_attempt,
+    }
+    if primary not in attempts:
+        raise ValueError(f"Unbekannte PV-Prognosequelle {primary!r}.")
+    reasons: list[str] = []
+    for source in (primary, substitute_source(primary)):
+        try:
+            return attempts[source](**kwargs), source
+        except _SourceFailed as exc:
+            reasons.append(f"{_SOURCE_NAMES[source]}: {exc}")
+            if source == primary:
+                print(
+                    f"[WARN] {_SOURCE_NAMES[source]}: {exc} — PV-Prognose für Neigung "
+                    f"{tilt}°, Azimut {azimuth}° aus "
+                    f"{_SOURCE_NAMES[substitute_source(primary)]}."
+                )
+    raise PvForecastUnavailableError(
+        f"Keine PV-Prognose für Anlage (Neigung {tilt}°, Azimut {azimuth}°, "
+        f"{kwp} kWp): {'; '.join(reasons)}"
     )
-    try:
-        vector = _open_meteo_pv_vector(
-            lat=lat,
-            lon=lon,
-            tilt=tilt,
-            azimuth=azimuth,
-            kwp=kwp,
-            target_hours=target_hours,
-            shading=shading,
-        )
-    except Exception as exc:
-        raise PvForecastUnavailableError(
-            f"Keine PV-Prognose für Anlage (Neigung {tilt}°, Azimut {azimuth}°, "
-            f"{kwp} kWp): forecast.solar {reason}; Open-Meteo: {exc}"
-        ) from exc
-    return vector, SOURCE_OPEN_METEO
 
 
 def _forecast_solar_url(
@@ -633,6 +546,14 @@ def _forecast_solar_url(
     from data.solar_horizon import forecast_solar_horizon_param
 
     return f"{url}?horizon={forecast_solar_horizon_param(shading)}"
+
+
+def _primary_pv_source() -> str:
+    """``plant.pv_forecast_source`` of the house file (absent → forecast.solar)."""
+    from house_config.pv_forecast_source import plant_pv_forecast_source
+    from optimizer.live_export_limit import load_house_doc
+
+    return plant_pv_forecast_source(load_house_doc())
 
 
 def _live_profile_horizon():
@@ -675,9 +596,12 @@ def get_hourly_pv_forecast_by_system_for_hours(
 
     Raises :class:`PvForecastUnavailableError` when a system has neither
     forecast.solar nor Open-Meteo data; the source per system is in
-    :func:`get_api_status` (``source_by_system``).
+    :func:`get_api_status` (``source_by_system``). The order follows
+    ``plant.pv_forecast_source``.
     """
-    global _SOURCE_BY_SYSTEM
+    from house_config.pv_forecast_source import substitute_source
+
+    global _SOURCE_BY_SYSTEM, _PRIMARY_SOURCE
 
     if not target_hours:
         raise ValueError(
@@ -694,6 +618,8 @@ def get_hourly_pv_forecast_by_system_for_hours(
     lon = float(config.get("LONGITUDE", cast=float))
     solcast_branches = dict(config.get("EHAL_MQTT_PV_SOLCAST") or {})
     shading = _live_profile_horizon()
+    primary = _primary_pv_source()
+    _PRIMARY_SOURCE = primary
     by_system: dict[str, List[float]] = {}
     sources: dict[str, str] = {}
     solcast_usage: dict[str, dict] = {}
@@ -709,6 +635,7 @@ def get_hourly_pv_forecast_by_system_for_hours(
                 kwp=float(system.get("pv_kwp", 0.0) or 0.0),
                 target_hours=target_hours,
                 shading=shading,
+                primary=primary,
             )
 
         branch = solcast_branches.get(sid)
@@ -724,10 +651,13 @@ def get_hourly_pv_forecast_by_system_for_hours(
         _record_solcast_usage(solcast_branches, solcast_usage, set(by_system))
 
     _SOURCE_BY_SYSTEM = sources
-    substituted = sorted(sid for sid, src in sources.items() if src == SOURCE_OPEN_METEO)
+    substituted = sorted(
+        sid for sid, src in sources.items() if src not in (primary, SOURCE_NONE)
+    )
     if substituted:
         print(
-            f"[WARN] PV-Prognose aus Open-Meteo statt forecast.solar für "
+            f"[WARN] PV-Prognose aus {_SOURCE_NAMES[substitute_source(primary)]} statt "
+            f"{_SOURCE_NAMES[primary]} für "
             f"{', '.join(substituted)} ({len(substituted)}/{len(systems)} Anlage(n))."
         )
     return by_system

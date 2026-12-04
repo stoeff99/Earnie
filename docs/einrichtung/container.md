@@ -1,6 +1,6 @@
 # Container-Betrieb (Synology / LoxBerry / Proxmox / Docker)
 
-**Streamlit-Ports aller Stacks:** [streamlit-ports.md](../dev/streamlit-ports.md)
+**Streamlit-Ports aller Stacks:** [streamlit-ports.md](../dev/streamlit-ports.md) (Entwickler-Doku auf Englisch)
 
 **Proxmox VE (LXC + Docker Compose):** [proxmox-lxc.md](proxmox-lxc.md)
 
@@ -47,12 +47,13 @@ Diese Verzeichnisse liegen **außerhalb des Images** und überleben Image-Update
 
 | Mount (Host)                          | Inhalt                                                                                                                  |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `./earnie_env/config/config.json`                | Haus-Konfiguration (wird nie überschrieben)                                                                             |
-| `./earnie_env/config/tariffs.json`               | Tarif-Katalog (Bezug/Einspeise); Sidecar neben `config.json`                                                            |
+| `./earnie_env/config/config.json`                | System-Einstellungen (Smarthome-Backend, Oberfläche, Live-Szenario); wird nie überschrieben |
+| `./earnie_env/config/tariffs.json`               | Mitgelieferter Tarif-Katalog (Bezug/Einspeise); Sidecar neben `config.json`; nicht von Hand ändern                      |
+| `./earnie_env/config/user_tariffs.json`          | Eigene Tarife (Benutzertarife) aus der Seite **Tarife**                                                                 |
 | `./earnie_env/config/grid_fees.json`             | Netzentgelt-Katalog (Netzbereiche / Zeitregeln); Sidecar; Bootstrap aus `share/config/`                                 |
 | `./earnie_env/config/backtesting_scenarios.json` | Szenarien inkl. Live-Baseline                                                                                           |
 | `./earnie_env/config/house_profiles.json`        | Hausprofile (Sidecar)                                                                                                   |
-| `./earnie_env/config/components.json`            | Gerätekomponenten (`batteries[]`, `pv_systems`, `inverters[]` inkl. `ehal_bindings`)                                    |
+| `./earnie_env/config/components.json`            | Gerätekomponenten (`inverters[]`, `batteries[]`, `pv_systems[]` und `wallboxes[]` inkl. `ehal_bindings`; `heating_systems[]`) |
 | `./earnie_env/config/deviation_rules.json`       | Soll/Ist-Regeln für Chart-Marker (Bootstrap legt an)                                                                    |
 | `./earnie_env/config/config.example.json`        | Nur zum Nachschlagen; fehlt sie, kopiert der Entrypoint die Vorlage aus dem Image (`share/config/`). Nach Updates wird sie nicht aufgefrischt |
 | `./earnie_env/runtime/`                          | `cons_data.csv`, Zustands-JSONs, Profile, Logs                                                                   |
@@ -90,7 +91,7 @@ Auf **Smarthome-Backend** und **EHAL-Com** zeigt Earnie „Letzter Aufruf vom Mi
 1. Projektordner mit `docker/compose/synology_productive.yml` anlegen (auf der NAS oft als `compose.yaml` kopiert).
 2. Verzeichnisse anlegen: `mkdir -p earnie_env/config earnie_env/runtime`.
 3. Container starten. Der **Entrypoint** legt fehlende Dateien an: `.env`, `config.json`, `tariffs.json`, weitere Sidecars, bei Bedarf Vorlagen aus `share/config/` sowie leere Runtime-Dateien.
-4. `earnie_env/config/.env`, `earnie_env/config/config.json` und `earnie_env/config/tariffs.json` anpassen (Loxone-Zugang, Entitäten, Tarif-IDs der Szenarien).
+4. Zugangsdaten in `earnie_env/config/.env` eintragen (Loxone-Zugang). Haus, Szenarien und Tarife in der Oberfläche einrichten: **Hauskonfigurator**, **Szenarienkonfigurator** und **Tarife**. Eigene Tarife speichert Earnie in `user_tariffs.json`; den mitgelieferten Katalog `tariffs.json` nicht von Hand ändern.
 5. Optional: historische `cons_data` aus Dev nach `earnie_env/runtime/cons_data.csv` kopieren.
 
 
@@ -120,118 +121,29 @@ python -m scripts.bootstrap_runtime
 
 Der Befehl legt nur fehlende Dateien an; bestehende bleiben unverändert.
 
-## Image bauen und deployen
+## Images und Updates
 
-Das Image ist ein **Multi-Arch-Manifest** (`linux/amd64` für Synology, `linux/arm64` für LoxBerry). Beide Hosts referenzieren denselben Tag `ghcr.io/stoeff99/earnie-energy-dev:latest`.
+Das Image `ghcr.io/stoeff99/earnie-energy-dev` gibt es für `linux/amd64` (Synology, Proxmox, PC) und `linux/arm64` (LoxBerry). Die Tags:
 
-**Veröffentlichte Images** entstehen über GitHub Actions. Ein Tag `vX.Y.Z` (passend zu `version.py`) startet [`.github/workflows/release-publish.yml`](../../.github/workflows/release-publish.yml). Der Workflow baut zuerst nur den **Release-Kandidaten** `ghcr.io/stoeff99/earnie-energy-dev:X.Y.Z`; der Tag allein setzt weder `:latest` noch `:next`. Nach manueller Freigabe des Jobs `promote` (Environment `release-approval`) folgen `:latest` (nur offizielle Versionen) bzw. `:next` sowie die veröffentlichte GitHub Release. Details: [DEVELOPER.md](../../DEVELOPER.md) § Release.
+| Tag | Inhalt |
+| --- | --- |
+| `:latest` | letzte offizielle Version; Standard in den Compose-Dateien `*_productive.yml` |
+| `:next` | neueste Vorabversion (Beta / Release-Kandidat) oder, wenn es keine neuere gibt, die letzte offizielle Version |
+| `:<version>` | genau diese Version, z. B. zum Festhalten einer Version |
 
-Ein Release kann auch nur für einen Kanal erscheinen (manueller Start mit `targets` = `docker` oder `ha`). Bei einem reinen Home-Assistant-Release bleiben `:latest` und `:next` auf dem bisherigen Stand; LoxBerry- und Synology-Installationen, die diesen Tags folgen, bekommen die neue Version dann erst mit dem Docker-Release.
+Zum Testen einer Vorabversion in der Compose-Datei (`*_productive.yml`) `image:` von `:latest` auf `:next` oder auf den Versions-Tag `:<version>` stellen und den Container neu erstellen. Zurück zur offiziellen Version geht es mit `:latest`; hat die Vorabversion die Konfiguration migriert, vorher das Backup zurückkopieren (siehe [Update und Migration](betrieb.md#update-und-migration)).
 
-**Vorabversionen (Community-Test):** Ein Tag `vX.Y.Z-alpha.N`, `vX.Y.Z-beta.N` bzw. `vX.Y.Z-rc.N` (ebenfalls passend zu `version.py`) durchläuft denselben Ablauf. Zuerst entsteht der Kandidat `:<version>`, nach `promote` zusätzlich `:next` und ein GitHub **Pre-release**, jedoch **kein** `:latest`.
+### Alpha parallel zur Produktion (Fork, Port 8511)
 
-Zum Testen entweder `:next` verwenden (nach Freigabe) oder den Versions-Tag aus der Alpha-Compose pinnen (aktuell in den Dateien: `2.8.0-dev.13`). Der Pin wird erst mit der nächsten Vorabversion aktualisiert und kann daher älter sein als die letzte offizielle Version. Die produktiven Compose-Dateien (`*_productive.yml`) mit `:latest` bleiben auf der letzten offiziellen Version.
+Der Fork behält eigene Alpha-Compose-Dateien neben der Prod-YAML: `docker/compose/synology-alpha.yml`, `loxberry-alpha.yml`, `proxmox-alpha.yml`.
 
-### Alpha parallel zur Produktion (Port 8511)
-
-Für die Alpha gibt es eigene Compose-Dateien, getrennt von der Prod-YAML: `docker/compose/synology-alpha.yml`, `loxberry-alpha.yml`, `proxmox-alpha.yml`.
-
-- **Container:** `earnie-alpha`, Host-Port **8511**, Volumes unter `./earnie_env_alpha/`.
-- **Daten getrennt von Prod:** Config und Verlauf liegen in `./earnie_env_alpha/config` und `./earnie_env_alpha/runtime` (relativ zum Ordner, aus dem `docker compose --project-directory .` läuft). Fehlt der Eintrag `volumes:` im Service, schreibt Earnie alles ins Container-Dateisystem – dann sind Config und Verlauf nach jedem `pull` / `up -d` weg. Kontrolle: `docker inspect earnie-alpha --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'` muss zwei Zeilen zeigen.
-- **Compose-Projektname:** `earnie-alpha`; er kollidiert nicht mit dem Prod-Projekt `earnie-productive`.
-- **Image-Tag:** in der YAML an die gewünschte Pre-release anpassen (aktuell in den Dateien: `2.8.0-dev.13`).
-
-```powershell
-mkdir -p earnie_env_alpha/config earnie_env_alpha/runtime
-docker compose --project-directory . -f docker/compose/synology-alpha.yml pull
-docker compose --project-directory . -f docker/compose/synology-alpha.yml up -d
-```
-
-UI: `http://<host>:8511`. Ports: [streamlit-ports.md](../dev/streamlit-ports.md).
+- **Container:** `earnie-alpha`, Host-Port **8511**, Compose-Projekt `earnie-alpha` (kollidiert nicht mit `earnie-productive`).
+- **Daten getrennt von Prod:** Config und Verlauf liegen in `./earnie_env_alpha/config` und `./earnie_env_alpha/runtime`.
+- **Image-Tag:** in der YAML auf den gewünschten Fork-Build `2.8.0-stoeff.N` setzen.
 
 > **Hinweis:** Zwei Optimierer-Dienste dürfen nicht gleichzeitig mit Schreibzugriff auf denselben Miniserver laufen, außer mit Silent-Mode oder nach Absprache.
 
-### Einmaliges buildx-Setup (Entwicklungsrechner)
-
-Für Multi-Arch-Builds unter Windows oder Linux:
-
-```powershell
-docker buildx create --name earnie-builder --use
-docker buildx inspect --bootstrap
-```
-
-Unter Windows nutzt Docker Desktop QEMU für arm64-Cross-Builds automatisch.
-
-### 1. Build (Entwicklungsrechner)
-
-Standardbefehl, baut wie bisher nur für Synology (amd64):
-
-```powershell
-python -m scripts.build_container
-# oder unter Windows:
-.\docker\build-container.ps1
-```
-
-Zielplattform wählen:
-
-```powershell
-# Synology (amd64)
-python -m scripts.build_container --target synology
-
-# LoxBerry (arm64, lokaler Test)
-python -m scripts.build_container --target loxberry
-
-# Beide Plattformen publizieren (buildx, erfordert --push)
-python -m scripts.build_container --target all --push
-```
-
-Vor `--push` prüft der Build automatisch den gebündelten Tarifkatalog (`share/config/tariffs.json`: Schema, Beispiel-Szenario-Referenzen, DACH-Vollständigkeit). Manuell:
-
-```powershell
-python -m scripts.validate_tariffs --check-catalog
-```
-
-Auf der NAS vor der ersten Umstellung auf den Produktivbetrieb die produktive Sidecar-Datei prüfen:
-
-```powershell
-python -m scripts.validate_tariffs --tariffs share/config/tariffs.json --check-catalog
-```
-
-Mit `EARNIE_STRICT_TARIFF_VALIDATE=1` bricht `main.py` bei Fehlern ab (siehe Compose).
-
-Ein lokaler `build_container` (ohne CI) setzt Standard-Tags aus `version.py`, jeweils für den kanonischen Namen und den Legacy-Alias:
-
-- **Jede Version:** `:next` und `:<version>` für `earnie-energy` und Legacy `ernie-energy`.
-- **Offizielle Version (`X.Y.Z`):** zusätzlich `:latest`.
-- **Vorabversion (`X.Y.Z-alpha.N` / `-beta.N` / `-rc.N`):** kein `:latest`.
-
-Im **CI-Release** (Tag → `release-publish.yml`) gilt abweichend: Der Tag-Build setzt nur `:<version>`; `:next` / `:latest` folgen erst nach dem Job `promote`.
-
-Nach `docker login ghcr.io`:
-
-```powershell
-# Einzelplattform
-python -m scripts.build_container --target synology --push
-
-# Release für Synology + LoxBerry
-python -m scripts.build_container --target all --push
-```
-
-Nur ein bestimmter Tag:
-
-```powershell
-python -m scripts.build_container --target all --tag ghcr.io/stoeff99/earnie-energy-dev:latest --push
-```
-
-Manifest prüfen:
-
-```bash
-docker manifest inspect ghcr.io/stoeff99/earnie-energy-dev:latest
-```
-
-
-
-### 2. Deploy (Synology)
+### Aktualisieren (Synology)
 
 Im Projektordner auf der NAS (nur Compose und persistente Daten, kein Quellcode nötig):
 
@@ -247,7 +159,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Beim Start von `main.py` (auch nach Auto-Start aus der UI) laufen automatisch die Tarif-Plausibilitätsprüfung und `verify_loxone_setup`. Das Ergebnis steht in `runtime/earnie.log` (`Tarif-Startup-Prüfung`, `[loxone-verify]`).
+Beim Start von `main.py` (auch nach Auto-Start aus der UI) laufen automatisch die Tarif-Plausibilitätsprüfung und, sofern die Loxone-Zugangsdaten gesetzt sind, `verify_loxone_setup`. Das Ergebnis steht in `runtime/earnie.log` (`Tarif-Startup-Prüfung`, `[loxone-verify]`).
 
 Optional:
 
@@ -256,7 +168,7 @@ Optional:
 | --------------------------------- | ------------------------------------------------------ |
 | `EARNIE_VERIFY_LOXONE_ON_START=0` | Prüfung aus                                            |
 | `EARNIE_SKIP_LOXONE_VERIFY=1`     | Prüfung aus                                            |
-| `EARNIE_STRICT_LOXONE_VERIFY=1`   | Container startet nicht, wenn eine Prüfung fehlschlägt |
+| `EARNIE_STRICT_LOXONE_VERIFY=1`   | Der Optimierer-Dienst bricht ab, wenn eine Prüfung fehlschlägt (die Oberfläche läuft weiter) |
 
 
 Manuell (z. B. nach einer Config-Änderung ohne Neustart):
@@ -267,61 +179,83 @@ python -m scripts.verify_loxone_setup
 
 `docker/compose/synology_productive.yml` referenziert `ghcr.io/stoeff99/earnie-energy-dev:latest`.
 
-### Live-Zyklus-Profiling (NAS-Einmal-Test)
+### Fernzugriff mit Passwort (Synology)
 
-Phasen-Timing und optional `cProfile` lassen sich über Umgebungsvariablen einschalten (`EARNIE_CYCLE_TIMING` / `EARNIE_CYCLE_PROFILE`, siehe [betrieb.md](betrieb.md) § Live-Zyklus-Profiling). Die Compose-Dateien im Repository bleiben unverändert; die Variablen nur auf der NAS für das Testfenster setzen.
+Die Earnie-Oberfläche hat keine eigene Anmeldung. Wer die Adresse kennt, kann sie öffnen und Einstellungen ändern. Für den Zugriff von unterwegs Earnie deshalb nie direkt freigeben, sondern einen Login vorschalten. Am einfachsten geht das mit **Caddy** als kleinem Zusatz-Container mit Passwortabfrage (HTTP Basic Auth):
 
-**1. Image lokal bauen** (Entwicklungsrechner, Synology amd64, ohne GHCR-Push):
-
-```powershell
-python -m scripts.build_container --target synology
+```text
+Internet → DSM-Reverse-Proxy (HTTPS, eigene Domain) → Caddy 127.0.0.1:8590 (Passwort) → Earnie :8501
 ```
 
-Die Tags kommen aus `version.py` (u. a. `:next` und `:<version>`; bei Dev-Versionen kein `:latest`).
+Caddy läuft als eigenes Projekt neben Earnie. Image-Updates von Earnie berühren es nicht. Im Heimnetz bleibt `http://<nas-ip>:8501` ohne Passwort erreichbar.
 
-**2. Image auf die NAS bringen** (Beispiel mit `docker save` / `load`; Tag ggf. anpassen):
+Voraussetzung: Ein DSM-Reverse-Proxy (Systemsteuerung → **Anmeldeportal → Erweitert → Reverse Proxy**) leitet die Domain per HTTPS auf Earnie weiter, und in der Fritzbox ist nur Port 443 freigegeben, nicht 8501.
 
-```powershell
-docker save -o earnie-timing.tar ghcr.io/stoeff99/earnie-energy-dev:next
-# Datei auf die NAS kopieren, dann:
-docker load -i earnie-timing.tar
-```
+**1. Ordner und Dateien anlegen**
 
-**3. Produktiv-Compose auf der NAS** vorübergehend anpassen:
+Ordner `docker/earnie-auth` anlegen (z. B. mit der File Station) und darin zwei Dateien.
 
-- `image:` auf den geladenen Tag zeigen lassen (z. B. `…:next` oder `…:<version>`). Alternativ das lokal geladene Image als `…:latest` retaggen, wenn die Compose-Datei `:latest` behalten soll.
-- Unter `environment:` für das Testfenster ergänzen:
+`compose.yaml`:
 
 ```yaml
-EARNIE_CYCLE_TIMING: "1"
-# optional nur 1–2 Zyklen:
-# EARNIE_CYCLE_PROFILE: "1"
+name: earnie-auth
+
+services:
+  earnie-auth:
+    image: caddy:2.10.2-alpine
+    container_name: earnie-auth
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
 ```
 
-Danach `docker compose up -d` ausführen. Nach einigen Viertelstunden aufräumen:
+`Caddyfile`:
 
-1. `EARNIE_CYCLE_PROFILE` entfernen (falls gesetzt).
-2. `timing/` und ggf. `profile/` aus `earnie_env/runtime/` kopieren.
-3. Die Flags entfernen und das Image wieder auf den vorherigen Stand stellen.
+```text
+{
+	admin off
+	auto_https off
+}
 
-**4. Auswerten:**
+http://:8590 {
+	bind 127.0.0.1
 
-```powershell
-python -m scripts.summarize_cycle_timing path/to/cycles.jsonl
+	basic_auth {
+		earnie HASH_HIER_EINTRAGEN
+	}
+
+	reverse_proxy 127.0.0.1:8501
+}
 ```
 
-### 3. Lokaler Test vor dem NAS-Deploy
+Mit `network_mode: host` erreicht Caddy Earnie direkt auf `127.0.0.1:8501`. Durch `bind 127.0.0.1` ist Caddy selbst nur auf der NAS erreichbar, also nur über den Reverse Proxy. Die Adresse `http://:8590` enthält absichtlich keinen Hostnamen, denn der Reverse Proxy reicht den Domainnamen weiter. `earnie` ist der Benutzername für den Login und frei wählbar.
 
-```powershell
-docker compose --project-directory . -f docker/compose/dev.yml build
-docker compose --project-directory . -f docker/compose/dev.yml up -d
-```
+**2. Passwort-Hash erzeugen**
 
-Dieser Test nutzt `docker/compose/dev.yml` mit lokalem Build und denselben Mounts (`./earnie_env/config` → `/app/config`, `./earnie_env/runtime` → `/app/runtime`).
+Caddy speichert nicht das Passwort, sondern einen Hash davon. So geht es im **Container Manager**:
 
-### Greenfield Dev-Stack (Ersteinrichtung)
+1. **Registrierung:** `caddy` suchen, Tag `2.10.2-alpine` herunterladen.
+2. **Image:** `caddy:2.10.2-alpine` → **Ausführen**, Name z. B. `caddy-hash`, als Befehl `sleep 600`, keine Ports und keine Volumes.
+3. Den laufenden Container anklicken → **Aktion → Terminal öffnen** → **Erstellen** mit dem Befehl `sh`.
+4. `caddy hash-password` eingeben und das gewünschte Passwort zweimal tippen. Ein langes Passwort wählen, das sonst nirgends verwendet wird: Basic Auth bremst wiederholte Rateversuche nicht.
+5. Die ausgegebene Zeile (beginnt mit `$2a$`) kopieren, dann den Container `caddy-hash` stoppen und löschen.
 
-Für die Abnahme von Hauskonfigurator und Backtesting auf **leeren** Volumes (Port **8502**, getrennte Container-Namen): [greenfield-dev-stack.md](greenfield-dev-stack.md) und `docker/compose/greenfield.yml`.
+Mit SSH-Zugang geht es auch in einem Schritt: `sudo docker run --rm -it caddy:2.10.2-alpine caddy hash-password`. Die erste Passwortabfrage kommt dabei von `sudo` und erwartet das NAS-Passwort, erst danach fragt Caddy nach dem neuen Passwort.
+
+Im `Caddyfile` `HASH_HIER_EINTRAGEN` durch den kopierten Hash ersetzen (z. B. mit dem Paket **Texteditor**). Beim Login im Browser gibt man das Passwort ein, nicht den Hash.
+
+**3. Projekt starten und Reverse Proxy umstellen**
+
+1. Container Manager → **Projekt → Erstellen**: Name `earnie-auth`, Pfad `docker/earnie-auth`, vorhandene `compose.yaml` verwenden. Den Schritt Web-Portal überspringen. Im Protokoll des Containers darf kein Fehler stehen.
+2. Im DSM-Reverse-Proxy die Regel für die Earnie-Domain bearbeiten: Ziel `localhost` bzw. `127.0.0.1`, Protokoll HTTP, Port **8590** statt 8501. Die WebSocket-Header der Regel bleiben gesetzt.
+
+**4. Prüfen**
+
+- Die Domain im Browser öffnen: Der Browser fragt nach Benutzer und Passwort. Ohne Login oder mit falschem Passwort antwortet sie mit `401`.
+- Am Handy mit ausgeschaltetem WLAN (über Mobilfunk) anmelden: Die Oberfläche lädt vollständig und die Werte aktualisieren sich.
+
+**Passwort ändern:** neuen Hash wie in Schritt 2 erzeugen, im `Caddyfile` ersetzen und das Projekt `earnie-auth` neu starten.
 
 ## LoxBerry (RPi 4B, arm64)
 
@@ -342,7 +276,7 @@ Für die Abnahme von Hauskonfigurator und Backtesting auf **leeren** Volumes (Po
 1. Projektordner anlegen (z. B. `/opt/earnie-energy/`) mit `docker/compose/loxberry_productive.yml`.
 2. Verzeichnisse anlegen: `mkdir -p earnie_env/config earnie_env/runtime`.
 3. Container starten. Der **Entrypoint** legt fehlende Dateien im gemounteten Volume an (`earnie_env/config/.env`, `config.json`, …).
-4. `earnie_env/config/.env`, `earnie_env/config/config.json` und `earnie_env/config/tariffs.json` anpassen (Loxone-Zugang, Entitäten, Tarif-IDs der Szenarien).
+4. Zugangsdaten in `earnie_env/config/.env` eintragen (Loxone-Zugang). Haus, Szenarien und Tarife in der Oberfläche einrichten: **Hauskonfigurator**, **Szenarienkonfigurator** und **Tarife**. Eigene Tarife speichert Earnie in `user_tariffs.json`; den mitgelieferten Katalog `tariffs.json` nicht von Hand ändern.
 5. Optional: historische `cons_data` nach `earnie_env/runtime/cons_data.csv` kopieren.
 
 
@@ -362,7 +296,7 @@ docker compose --project-directory . -f docker/compose/loxberry_productive.yml u
 
 Im Hausnetz: `http://<loxberry-ip>:8501`
 
-Anders als Synology DSM bringt LoxBerry keinen eingebauten Reverse Proxy mit. Externer Zugriff ist nur über einen eigenen Reverse Proxy, ein VPN oder ein vergleichbares Setup möglich. Port 8501 nicht ungeschützt in der Fritzbox freigeben.
+Anders als Synology DSM bringt LoxBerry keinen eingebauten Reverse Proxy mit. Externer Zugriff ist nur über einen eigenen Reverse Proxy, ein VPN oder ein vergleichbares Setup möglich. Port 8501 nicht ungeschützt in der Fritzbox freigeben; die Oberfläche hat keine eigene Anmeldung (Passwortschutz mit Caddy siehe [Fernzugriff mit Passwort](#fernzugriff-mit-passwort-synology)).
 
 ### Go/No-Go (LoxBerry)
 

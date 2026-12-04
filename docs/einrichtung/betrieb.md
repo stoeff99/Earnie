@@ -29,6 +29,8 @@ Ein Schritt schreibt Verbraucher-Bindings von Legacy-`flex.{Kennung}.*` auf die 
 
 Ein weiterer Schritt entfernt das flache Anlagen-PV-Mapping (`plant.ehal_bindings.sens_pv_production_active`). Bei genau einem netzgekoppelten Wechselrichter mit PV wird die Merker-/Entity-Adresse auf `inv.{id}.sens_inv_power_pv` übernommen; bei mehreren Wechselrichtern blockiert die Migration mit Hinweis, die WR-PV-Mappings manuell zu setzen.
 
+Ein weiterer Schritt aktiviert fehlende Pflichtsignale als leere Schlüssel in `ehal_bindings`. Bei Loxone gehört bei jedem Speicher mit `control: full` der Steuerbefehl `ess.{slug}.set_ess_mode` dazu; danach die Virtual-In-Vorlage aus der Signalliste neu exportieren (siehe [Loxone-Anbindung](loxone-anbindung.md#batteriesteuerung)).
+
 Ein weiterer Schritt ergänzt fehlende Einträge unter `scenario_explorer_conf` in `config.json` mit den Standardwerten aus der mitgelieferten `config.example.json`, z. B. `season_mirror_to_last_month` oder `export_price_series`. Vorhandene Einträge bleiben unverändert.
 
 ### Datenmodell 5: Netznutzung und Tarifformat
@@ -46,7 +48,7 @@ Zuletzt ersetzt **`dm5.heating_power`** in jedem Eintrag des Heizsystem-Katalogs
 
 **`dm5.vat_deductible`** schreibt in jedes Hausprofil `vat_deductible: false` (Vorsteuerabzug, Standard). Earnie wertet das Feld noch nicht aus, die Ergebnisse bleiben gleich. Details: [USt-Abzug](../konfiguration/flexible-verbraucher.md#personen-richtwert-haushaltsstrom).
 
-**`dm5.house_gains`** (SUSI P2) schreibt die Gewinnfaktoren aus: `internal_gain_factor` an jeden Verbraucher (Geräte 0,8; E-Auto, Pool, Poolfilter und Haus Wärme 0), `internal_gain_factor: 0` an jeden Heizstab im Heizsystem-Katalog (`components.json`) und `baseload_internal_gain_factor: 0.8` an jedes Hausprofil. Jeder Gebäudeblock bekommt `solar_gains` mit `enabled: false` und den SUSI-Vorschlägen für die Fensterflächen; eingeschaltet wird im Hauskonfigurator. Vorhandene Werte bleiben stehen. **Die Ergebnisse ändern sich einmal für jedes Haus mit „Heizung betrachten“:** Der HWB gilt jetzt je m² Bruttogrundfläche (ohne Angabe Wohnfläche × 1,25, also rund 25 % mehr Jahres-Heizwärme als bisher), die internen Gewinne werden eingerechnet, und H wird so kalibriert, dass die Heizwärme nach Gewinnen beim HWB × BGF liegt. Wer den HWB bisher bewusst auf die Wohnfläche umgerechnet hat, trägt die Bruttogrundfläche ein oder passt den HWB an. Details: [Heizwärme und Gewinne](../konfiguration/flexible-verbraucher.md#heizwaerme-und-gewinne).
+**`dm5.house_gains`** schreibt die Gewinnfaktoren aus: `internal_gain_factor` an jeden Verbraucher (Geräte 0,8; E-Auto, Pool, Poolfilter und Haus Wärme 0), `internal_gain_factor: 0` an jeden Heizstab im Heizsystem-Katalog (`components.json`) und `baseload_internal_gain_factor: 0.8` an jedes Hausprofil. Jeder Gebäudeblock bekommt `solar_gains` mit `enabled: false` und den SUSI-Vorschlägen für die Fensterflächen; eingeschaltet wird im Hauskonfigurator. Vorhandene Werte bleiben stehen. **Die Ergebnisse ändern sich einmal für jedes Haus mit „Heizung betrachten“:** Der HWB gilt jetzt je m² Bruttogrundfläche (ohne Angabe Wohnfläche × 1,25, also rund 25 % mehr Jahres-Heizwärme als bisher), die internen Gewinne werden eingerechnet, und H wird so kalibriert, dass die Heizwärme nach Gewinnen beim HWB × BGF liegt. Wer den HWB bisher bewusst auf die Wohnfläche umgerechnet hat, trägt die Bruttogrundfläche ein oder passt den HWB an. Details: [Heizwärme und Gewinne](../konfiguration/flexible-verbraucher.md#heizwaerme-und-gewinne).
 
 **`dm5.house_cooling`** schreibt `cooling_enabled: false` an jedes Hausprofil und entfernt das frühere Verbraucherfeld `appliance_kind` („Geräteart“). Eine Klimaanlage ist jetzt die Kühlung des Hausmodells, siehe [Kühlung](../konfiguration/flexible-verbraucher.md#kuehlung). Für jeden Verbraucher, der als Klimaanlage markiert war, zeigt der Assistent einen manuellen Schritt: die Klimaanlage im Hauskonfigurator unter **Kühlung** eintragen und „Kühlung betrachten“ einschalten, danach den alten Verbraucher entfernen, sonst zählt ihr Strom doppelt. Bis dahin zählt sie nicht mehr in den Earnie-Points.
 
@@ -80,6 +82,11 @@ Beim Wechsel von Datenmodell 3 (offizielle 2.6) auf 4 fragt der Assistent bei Lo
 - **Leeren:** Die Bindungen bleiben aktiv (Schlüssel mit leerem Wert), nur die Namen verschwinden – wie bei einer Neueinrichtung.
 
 Die Frage kommt nur einmal (beim Wechsel 3 → 4). In beiden Fällen müssen die virtuellen Ein-/Ausgänge in der Loxone Config auf die neuen Titel umgestellt werden; der Assistent zeigt das als manuellen Schritt. Home Assistant und OpenEMS sind nicht betroffen, denn dort sind die Werte Entity-IDs.
+
+### Home-Assistant-Add-on: Konfigurationsordner und `.env`
+
+- Liegt die Konfiguration noch unter `/data/earnie_env/config/`, kopiert das Add-on sie beim Start einmalig nach `/config/` und benennt den alten Ordner in `config.migrated-<datum>` um. Earnie löscht ihn nicht.
+- Liegt noch eine `.env` im Datenvolume (`/data/earnie_env/config/.env`), übernimmt Earnie beim Start einmalig ihre Werte nach `/config/.env`. Bei abweichenden Werten gilt der aus der alten Datei. Leere Werte und Werte aus der Vorlage (`.env.example`) übernimmt es nicht. Die alte Datei heißt danach `.env.migrated-<datum>`. Welche Schlüssel übernommen wurden, steht im Log (`addon_dotenv`, ohne die Werte).
 
 ### Backup
 
@@ -151,13 +158,13 @@ Unter **Optimierer-Dienst → Dienst-Log** zeigt die App das Ende (Tail) von `ru
 
 **Lokal (venv / VS Code):** `main.py` und Streamlit können getrennt laufen. Der Auto-Start ist aus, solange `EARNIE_AUTO_START_MAIN` nicht auf `1` steht. So bleibt `main.py` beim Debugging unter eigener Kontrolle.
 
-Die Konfiguration schreiben die Seiten **Hauskonfigurator**, **Szenarienkonfigurator** und **Manuelle Geräte**. Wo hausbezogene Daten lokal bzw. in einem privaten Repo liegen, beschreibt [Private Haus-Config](private-env.md).
+Die Konfiguration schreiben die Seiten **Hauskonfigurator**, **Szenarienkonfigurator** und **Manuelle Geräte**.
 
 ## Optimierungs-Takt
 
 - **Viertelstunden-Grenzen:** Ein Lauf startet an jeder Viertelstunden-Grenze (`:00`, `:15`, `:30`, `:45`).
 - **Sofort auf Anfrage:** Zusätzlich startet ein Lauf sofort, wenn das Loxone Virtual Out **`Earnie_Request_Optimize`** den HTTP-Dienst des Daemons aufruft (`POST /ehal/loxone/request_optimize`).
-- **Port:** `system.ehal_http_port` in `config.json` bzw. `EARNIE_EHAL_HTTP_PORT` (Standard **8541**; alte Namen `system.ehal_loxone_http_port` / `EARNIE_EHAL_LOXONE_HTTP_PORT` gelten weiter). Vorlage `VO_Earnie_Status.xml` → `http://EARNIE_HOST:8541`.
+- **Port:** `system.ehal_http_port` in `config.json` bzw. `EARNIE_EHAL_HTTP_PORT` (Standard **8541**; die Namen `system.ehal_loxone_http_port` / `EARNIE_EHAL_LOXONE_HTTP_PORT` gelten ebenfalls). Vorlage `VO_Earnie_Status.xml` → `http://EARNIE_HOST:8541`.
 - **Link-Nachweis (Hub → Earnie):** Ein wiederholendes Heartbeat-VO `Push_Earnie_Heartbeat` ruft `GET /ehal/telemetry/heartbeat_smarthome/<v>` auf.
 - **Status für Virtual In:** Der Status je Entität liegt am selben Port unter `GET /ehal/loxone/status.json`.
 - **Maximale Wartezeit:** `system.loop_timeout` in `config.json` legt die maximale Wartezeit zwischen Durchläufen in Sekunden fest (Standard 900 = 15 Min.).
@@ -174,10 +181,10 @@ Standardverzeichnis: `earnie_env/runtime/`. Es lässt sich mit `EARNIE_RUNTIME_P
 | ------------------------------- | -------------------------------------------------------------------------------------------- |
 | `cons_data.csv`          | Stündliche Verbrauchs- und PV-Basis (von `main.py` gepflegt).                                |
 | `flexible_consumers_state.json` | Tagesenergie je Flex-Verbraucher.                                                            |
-| `pv_counter_state.json`         | PV-Zählerstand für das Stunden-Delta.                                                        |
+| `pv_counter_state.json`         | Letzte PV-Leistung mit Zeitstempel, aus der Earnie die PV-Energie über die Zeit aufsummiert. |
 | `power_interval_sampler_state.json` | Zwischenpuffer der Leistungsproben (≤ 60 s) für Viertelstunden-Mittel im Produktiv-Log. Optional mit Energie-Ankern (`energy_anchors`): Aus Loxone-Zählern (ΔkWh) wird die mittlere Slot-Leistung berechnet. |
 | `power_samples/`                | Nur mit `EARNIE_POWER_SAMPLE_LOG_DAYS`: Leistungsproben und Zählerstände je Tag, siehe *Rohdaten für einen Zählervergleich*. |
-| `capacity_peaks.json`           | Höchster Netzbezug je Kalendermonat (Viertelstunde) für den Leistungspreis, mit Quelle (Zähler oder Mittel der Proben), Messbeginn und Zahl fehlender Viertelstunden. Ein Monat ohne Eintrag ist unbekannt. Mit Bezugsgrenze plant der Live-Betrieb bis zur gemessenen Spitze des Monats. Earnie misst selbst, deshalb kann der Wert unter dem des Stromzählers liegen. |
+| `capacity_peaks.json`           | Höchster Netzbezug je Kalendermonat (Viertelstunde; der Monat zählt in der Zeitzone des Standorts, `timezone_name`, nicht in der des Hosts) für das leistungsabhängige Netzentgelt, mit Quelle (Zähler oder Mittel der Proben), Messbeginn und Zahl fehlender Viertelstunden. Ein Monat ohne Eintrag ist unbekannt. Mit Bezugsgrenze plant der Live-Betrieb bis zur gemessenen Spitze des Monats. Earnie misst selbst, deshalb kann der Wert unter dem des Stromzählers liegen. |
 | `capacity_peaks_observe.json`   | Nur im Beobachtungsmodus der Bezugsgrenze (`import_cap_mode`: `observe`): geschätzter Monatshöchstwert, wenn Earnie die Grenze eingehalten hätte. Je Viertelstunde der gemessene Bezug plus die Änderung, die der Plan mit Grenze in dieser Viertelstunde vorgesehen hätte. Fehlt dieser Plan (Automatik, Modus gerade umgestellt), zählt die Viertelstunde als fehlend. Der Plan mit Grenze rechnet mit diesem Wert, nicht mit `capacity_peaks.json`. |
 | `capacity_peaks_observe_measured.json` | Nur im Beobachtungsmodus: gemessener Monatshöchstwert über genau die Viertelstunden von `capacity_peaks_observe.json`. Der Monitor vergleicht beide für die geschätzte Ersparnis, damit Viertelstunden vor Beginn der Beobachtung nicht mitzählen. |
 | `import_cap_report.json`        | Nur mit Bezugsgrenze: Viertelstunden, in denen der letzte Plan die Grenze nicht halten kann, mit Überschreitung und Ursache (Grundlast, Batterie- oder Wechselrichterleistung, Batterie leer oder Reserve, Verbraucher mit Ziel, keine Ursache erkannt), oder der Hinweis, dass die Grenze nicht eingeplant war (Automatik, Fenster ohne Optimierung). Dazu gemessene Viertelstunden über der Grenze bzw. über der bisherigen Monatsspitze, mit Ursache „Lastprognose“, wenn der Plan die Grenze hielt; aktueller und voriger Monat. Beides steht auch als Warnung in `earnie.log`. Im Beobachtungsmodus kommt der Bericht aus einem zweiten Plan mit Grenze, den Earnie nicht ausführt; dazu kommen die Viertelstunden, in denen dieser Plan anders gehandelt hätte, und die Prüfung läuft mit dem geschätzten statt dem gemessenen Bezug. |
@@ -191,8 +198,8 @@ Standardverzeichnis: `earnie_env/runtime/`. Es lässt sich mit `EARNIE_RUNTIME_P
 | `optimizer_run_state.json`      | Letzter erfolgreicher `main.py`-Durchlauf (SoC, Modus, Soll-Leistungen, Flex-Soll).          |
 | `optimization_history.jsonl`    | Historie aller Produktiv-Durchläufe, eine Zeile JSON pro Lauf. Monatlich rotiert, max. 12 Archive. Enthält u. a. `consumption_snapshot`, optional `closed_interval`. |
 | `live_optimization_debug.json`  | Anzeige-Snapshot des Optimierungs-Horizonts (von `main.py` geschrieben, von der App gelesen). |
-| `edibert_market/market_<zone>.json` | Cache der Live-Day-Ahead-Preise (QH, letzte 7 Tage bis morgen; Zone z. B. `AT`; Quelle ENTSO-E, Energy-Charts oder aWATTar). Deckt er das erwartete Fenster ab, fragt Earnie keine Quelle. Die alte Datei `live_day_ahead_<zone>.json` wird nicht mehr gelesen und kann gelöscht werden. |
-| `edibert_market/market_archive/<zone>/` | Monats-Cache der Börsenpreise für Szenario-Explorer und Backtesting (`JJJJ-MM.json`, Quelle Energy-Charts). Abgeschlossene Monate werden nicht erneut abgefragt; löschen erzwingt einen neuen Abruf. |
+| `tared_market/market_<zone>.json` | Cache der Live-Day-Ahead-Preise (QH, letzte 7 Tage bis morgen; Zone z. B. `AT`; Quelle ENTSO-E, Energy-Charts oder aWATTar). Deckt er das erwartete Fenster ab, fragt Earnie keine Quelle. Eine Datei `live_day_ahead_<zone>.json` liest Earnie nicht; sie kann gelöscht werden. |
+| `tared_market/market_archive/<zone>/` | Monats-Cache der Börsenpreise für Szenario-Explorer und Backtesting (`JJJJ-MM.json`, Quelle Energy-Charts). Abgeschlossene Monate werden nicht erneut abgefragt; löschen erzwingt einen neuen Abruf. |
 | `local_settings.json`           | Lokale Betriebseinstellungen, z. B. `silent_mode` (auch über die Seite **Optimierer-Dienst**) und die Cycle-Recorder-Schlüssel `recorder_enabled` / `recorder_retention_days`. |
 | `recorder/`                     | Cycle-Recorder-Ringpuffer (`cycles_YYYY-MM-DD.jsonl.gz`, Config-Snapshots unter `configs/`). Enthält Lastprofile für die Regression; bleibt lokal und ist standardmäßig an. |
 | `timing/`                       | Optional: Phasen-Zeiten des Live-Zyklus (`cycles.jsonl`). Nur bei `EARNIE_CYCLE_TIMING=1`. |
@@ -223,7 +230,7 @@ Lokale Auswertung (nach dem Kopieren von `timing/` von der NAS):
 python -m scripts.summarize_cycle_timing earnie_env/runtime/timing/cycles.jsonl
 ```
 
-Einmaliger Test auf der NAS (lokales Image, Compose-Env): siehe [Container – Live-Zyklus-Profiling (NAS-Einmal-Test)](container.md#live-zyklus-profiling-nas-einmal-test).
+Einmaliger Test auf der NAS (lokales Image, Compose-Env): siehe [DEVELOPER.md – Cycle profiling on the NAS](../../DEVELOPER.md#cycle-profiling-on-the-nas-one-off) (Entwickler-Doku auf Englisch).
 
 ### Zyklus-Pünktlichkeit und Vorlauf (immer aktiv)
 
@@ -245,7 +252,7 @@ Earnie schreibt die Sollwerte für eine Viertelstunde genau zu deren Beginn, **n
 - **Vorladen (Prefetch):** Direkt nach jedem Lauf lädt Earnie in der Wartezeit die langsamen Internet-Daten für den nächsten Lauf vor. Dazu gehören Day-Ahead-Preise, Wetterdaten für die Preisprognose, Außentemperatur und Kollektor-Einstrahlung (Open-Meteo).
   - Der nächste Lauf findet die Daten dann im Zwischenspeicher und ist schneller fertig.
   - In `earnie.log` steht dazu je Lauf eine Zeile `Prefetch für 13:00: … in … s` (oder „alles aus dem Cache“).
-  - Schlägt das Vorladen fehl, holt der Lauf die Daten wie bisher selbst.
+  - Schlägt das Vorladen fehl, holt der Lauf die Daten selbst.
   - Die PV-Prognose (forecast.solar) wird wegen des Abruflimits nicht vorgeladen.
 - **Aktueller Zustand:** Ladestand und Leistung liest Earnie zu Beginn des Laufs, also höchstens 90 s vor dem Takt. Der Zustand wird nicht auf den Takt hochgerechnet; der Unterschied ist bei so kurzer Zeit vernachlässigbar.
 
@@ -259,7 +266,7 @@ Jeder Optimierungslauf protokolliert, ob die Pünktlichkeit gelingt. Das geschie
   - *Sollwerte* = wann die Befehle an das Smarthome-Backend gingen, relativ zum Tick.
   - *pünktlich* = Sollwerte spätestens 2 s nach dem Tick. Nicht in Quote und P95 enthalten sind außerplanmäßige Läufe und Läufe ohne geplanten Takt (erster Lauf nach dem Start, `EARNIE_EARLY_START=off`, verpasster Takt). Diese Läufe bleiben in der Datei; `on_time` ist dort leer.
   - *Ereignisse* nennt bekannte langsame Schritte des Laufs: `cold_start` (erster Lauf nach Start), `pv_forecast_fetch`, `weather_fetch`, `price_feature_refresh`, `day_ahead_fetch` (Abruf aus dem Netz statt Cache).
-- **`runtime/cycle_stats.jsonl`:** dieselben Werte als eine JSON-Zeile pro Lauf (rollierend 7 Tage). Außerdem stehen dort Horizontlänge, Earnie-Version und eine Plattform-Kennung (CPU, Python, Solver). Daraus berechnet Earnie den Vorlauf; Läufe auf anderer Hardware zählen nicht mit.
+- **`runtime/cycle_stats.jsonl`:** dieselben Werte als eine JSON-Zeile pro Lauf (rollierend 7 Tage). Außerdem stehen dort Horizontlänge, Earnie-Version und eine Plattform-Kennung (CPU, Python, Solver). Daraus berechnet Earnie den Vorlauf; Läufe auf anderer Hardware zählen nicht mit. Eine unlesbare Zeile (z. B. nach einem Stromausfall mitten im Schreiben) überspringt Earnie mit einer Warnung `cycle_stats: … unreadable line(s) … skipped (line …)` im Log; beim nächsten Aufräumen der 7-Tage-Datei fällt sie weg.
 
 Eine Einstellung ist nicht nötig; die Datei bleibt lokal. Voraussetzung ist eine per NTP synchronisierte Systemuhr (bei NAS/Docker Standard).
 
@@ -269,7 +276,7 @@ Eine Einstellung ist nicht nötig; die Datei bleibt lokal. Voraussetzung ist ein
 - **Warnung:** Weicht die Uhr um mehr als 2 s ab, steht in `earnie.log` höchstens stündlich eine Warnung *„Systemuhr geht ca. … s vor/nach … Zeitsynchronisation (NTP) des Hosts prüfen“*.
 - **Schätzwert:** Er steht je Lauf als `clock_skew_sec` in `runtime/cycle_stats.jsonl`. Positiv heißt, die Systemuhr geht nach. Das Feld bleibt leer, solange weniger als 3 Antworten vorliegen.
 - **Genauigkeit:** etwa ±0,5–1 s.
-- **Leistungspreis:** Die Monatsspitze misst Earnie in Viertelstunden nach der eigenen Systemuhr. Bei 2 s Abweichung ist der Fehler höchstens 0,02 kW, auch wenn sich der Bezug genau an der Viertelstundengrenze um 10 kW ändert.
+- **Leistungsabhängiges Netzentgelt:** Die Monatsspitze misst Earnie in Viertelstunden nach der eigenen Systemuhr. Bei 2 s Abweichung ist der Fehler höchstens 0,02 kW, auch wenn sich der Bezug genau an der Viertelstundengrenze um 10 kW ändert.
 
 **Rohdaten für einen Zählervergleich:** Mit `EARNIE_POWER_SAMPLE_LOG_DAYS=<Tage>` in `.env` schreibt Earnie jede Leistungsprobe (alle 30 s) in `runtime/power_samples/JJJJ-MM-TT.jsonl`: Netzleistung, Bezugs- und Einspeisezähler zum selben Zeitpunkt, wann jeder dieser Werte als Push angekommen ist, und die geschätzte Uhrabweichung. Ältere Tage löscht Earnie selbst. Gedacht ist das für einen Vergleich mit dem Viertelstunden-Export aus dem Portal des Netzbetreibers. Leer oder `0` schaltet es aus.
 
@@ -287,7 +294,7 @@ Earnie speichert die Eingaben jedes Optimierungszyklus in einem lokalen Ringpuff
 
 ### Log- und Historiendateien
 
-Betriebsstatus der wichtigsten Log-, Historien- und Debug-Dateien (Review 2026-06):
+Betriebsstatus der wichtigsten Log-, Historien- und Debug-Dateien:
 
 
 | Datei                                | Status                         | Hinweis                                                       |
@@ -298,10 +305,10 @@ Betriebsstatus der wichtigsten Log-, Historien- und Debug-Dateien (Review 2026-0
 | `optimizer_run_state.json`           | **aktiv**                      | Letzter erfolgreicher `main.py`-Durchlauf.                    |
 | `live_optimization_debug.json`       | **aktiv**                      | Anzeige-Snapshot des Optimierungs-Horizonts für die Streamlit-App. |
 | `cycle_stats.jsonl`                  | **aktiv**                      | Dauer, Vorlauf und Pünktlichkeit je Optimierungslauf (rollierend 7 Tage), siehe [Zyklus-Pünktlichkeit und Vorlauf](#zyklus-pünktlichkeit-und-vorlauf-immer-aktiv). |
-| `savings_ledger.jsonl`               | **aktiv** (ab 2.8)             | Ersparnis-Buch: eine JSON-Zeile je abgeschlossenem Tag von Sonnenaufgang zu Sonnenaufgang. Vergleicht die gemessenen Kosten mit einer Schattenanlage ohne Earnie (gleiche PV, gleiche Preise, je Gerät der gleiche Tagesverbrauch zur gewohnten Zeit, Batterie im Herstellermodus; ohne Hausbatterie ohne Batterie). Wird nur angehängt, nicht rotiert. Ändert sich die Rechnung mit einem Update, beginnt eine neue Zählung. Nachträglich aus dem Verlauf aufbauen: `python -m scripts.build_savings_ledger --since <JJJJ-MM-TT>` (`--dry-run` zeigt nur die Tagestabelle, `--rebuild` ersetzt ein vorhandenes Buch; Earnie vorher stoppen). |
-| `savings_ledger_slots.jsonl`         | **aktiv** (ab 2.8)             | Viertelstundenwerte der abgeschlossenen Tage zum Ersparnis-Buch: eine JSON-Zeile je Tag. Wird nur angehängt, nicht rotiert. Fehlt die Datei oder ist sie defekt, neu aufbauen, ohne Buch und Zustand zu ändern: `python -m scripts.build_savings_ledger --since <JJJJ-MM-TT> --slots-only` (Earnie vorher stoppen; bricht ab, wenn der Verlauf nicht zum Buch passt). |
-| `savings_ledger_state.json`          | **aktiv** (ab 2.8)             | Zustand des Ersparnis-Buchs: SoC der Schattenbatterie, der laufende Tag und die Preise der letzten Viertelstunde. Nicht löschen: Ohne diese Datei beginnt eine neue Zählung. Eine unlesbare Datei wird als `savings_ledger_state.json.broken-<Zeitstempel>` beiseitegelegt. |
-| `backtesting_log.json`               | **nur Dev/Backtesting**        | Ergebnis des Szenario-Explorers; nicht für die Produktiv-NAS gedacht. |
+| `savings_ledger.jsonl`               | **aktiv**                      | Ersparnis-Buch: eine JSON-Zeile je abgeschlossenem Tag von Sonnenaufgang zu Sonnenaufgang. Vergleicht die gemessenen Kosten mit einer Schattenanlage ohne Earnie (gleiche PV, gleiche Preise, je Gerät der gleiche Tagesverbrauch zur gewohnten Zeit, Batterie im Herstellermodus mit den Lade- und Entladegrenzen und der Energiereserve der echten Batterie; ohne Hausbatterie auch ohne Batterie). Wird nur angehängt, nicht rotiert. Ändert sich die Rechnung mit einem Update, beginnt eine neue Zählung. Nachträglich aus dem Verlauf aufbauen: `python -m scripts.build_savings_ledger --since <JJJJ-MM-TT>` (`--dry-run` zeigt nur die Tagestabelle, `--rebuild` ersetzt ein vorhandenes Buch; Earnie vorher stoppen). |
+| `savings_ledger_slots.jsonl`         | **aktiv**                      | Viertelstundenwerte der abgeschlossenen Tage zum Ersparnis-Buch: eine JSON-Zeile je Tag. Wird nur angehängt, nicht rotiert. Fehlt die Datei oder ist sie defekt, neu aufbauen, ohne Buch und Zustand zu ändern: `python -m scripts.build_savings_ledger --since <JJJJ-MM-TT> --slots-only` (Earnie vorher stoppen; bricht ab, wenn der Verlauf nicht zum Buch passt). |
+| `savings_ledger_state.json`          | **aktiv**                      | Zustand des Ersparnis-Buchs: SoC der Schattenbatterie, der laufende Tag und die Preise der letzten Viertelstunde. Nicht löschen: Ohne diese Datei beginnt eine neue Zählung. Eine unlesbare Datei wird als `savings_ledger_state.json.broken-<Zeitstempel>` beiseitegelegt. |
+| `backtesting_log.json`               | **aktiv**                      | Ergebnis des Szenario-Explorers. |
 
 
 ## Umgebungsvariablen (optional)
@@ -310,15 +317,15 @@ Betriebsstatus der wichtigsten Log-, Historien- und Debug-Dateien (Review 2026-0
 | Variable                                | Wirkung                                                                                                                                                                                                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `EARNIE_ENV_PATH`                       | Wurzelverzeichnis für Persistenz (Standard: `earnie_env`). Daraus leiten sich `…/config` und `…/runtime` ab, sofern nicht separat gesetzt. |
-| `EARNIE_CONFIG_PATH`                    | Pfad zum **Config-Verzeichnis** (Standard: `earnie_env/config`; ältere Ordner: `config/`). Enthält `config.json`, Sidecars, `.env` und `uploads/`. Ältere Setups mit Pfad zur `config.json`-Datei werden weiterhin akzeptiert. |
-| `EARNIE_RUNTIME_PATH`                   | Verzeichnis für Laufzeitdaten (Standard: `earnie_env/runtime`; ältere Ordner: `runtime`). |
+| `EARNIE_CONFIG_PATH`                    | Pfad zum **Config-Verzeichnis** (Standard: `earnie_env/config`; auch `config/`). Enthält `config.json`, Sidecars, `.env` und `uploads/`. Ein Pfad zur `config.json`-Datei wird ebenfalls akzeptiert. |
+| `EARNIE_RUNTIME_PATH`                   | Verzeichnis für Laufzeitdaten (Standard: `earnie_env/runtime`; auch `runtime`). |
 | `EARNIE_EARLY_START`                    | `on` (Standard, auch wenn nicht gesetzt) oder `off`. Bei `on` starten reguläre Läufe 15–90 s vor dem Viertelstundentakt und schreiben die Sollwerte genau zum Takt. Bei `off` startet der Lauf erst zum Takt und schreibt, sobald er fertig ist. Andere Werte führen zu einem Fehler beim Start. Siehe [Zyklus-Pünktlichkeit und Vorlauf](#zyklus-pünktlichkeit-und-vorlauf-immer-aktiv). |
-| `EARNIE_UI_MODES`                       | Kommagetrennt: `sunset2sunset` (Monitor, Manuelle Geräte), `scenario_explorer`, `live_environment` (Smarthome-Backend, EHAL-Com, Optimierer-Dienst, Analyse Verbrauch & Kosten), `price_forecast`. Ohne Variable gilt `sunset2sunset,scenario_explorer,live_environment` (`price_forecast` nur bei `ui.price_forecast_page_enabled=true`). Die Compose-Dateien für den Produktivbetrieb setzen oft `sunset2sunset,live_environment`, die Cloud `scenario_explorer`. Siehe [Betriebsmodi](../ui/betriebsmodi.md). |
-| `EARNIE_UI_STREAMLIT_PORT`              | TCP-Port für Streamlit (überschreibt `ui.streamlit_port`; siehe [Streamlit-Ports](../dev/streamlit-ports.md)).                                                                                                                  |
-| `EARNIE_EHAL_HTTP_PORT`                 | TCP-Port für den Daemon-HTTP (`Earnie_Request_Optimize` / Telemetry inkl. Heartbeat / `status.json`). Überschreibt `system.ehal_http_port`; Standard **8541**. Alter Name `EARNIE_EHAL_LOXONE_HTTP_PORT` gilt weiter.                  |
+| `EARNIE_UI_MODES`                       | Kommagetrennt: `sunset2sunset` (Monitor, Manuelle Geräte), `scenario_explorer`, `live_environment` (Smarthome-Backend, EHAL-Com, Optimierer-Dienst, Analyse Verbrauch & Kosten), `price_forecast`. Ohne Variable gilt `sunset2sunset,scenario_explorer,live_environment` (`price_forecast` nur bei `ui.price_forecast_page_enabled=true`). Die Compose-Dateien für den Produktivbetrieb setzen `sunset2sunset,scenario_explorer,live_environment`, die Labor-Stacks `sunset2sunset,live_environment`, die Cloud `scenario_explorer`. Siehe [Betriebsmodi](../ui/betriebsmodi.md). |
+| `EARNIE_UI_STREAMLIT_PORT`              | TCP-Port für Streamlit (überschreibt `ui.streamlit_port`; siehe [Streamlit-Ports](../dev/streamlit-ports.md), Entwickler-Doku auf Englisch).                                                                                                                  |
+| `EARNIE_EHAL_HTTP_PORT`                 | TCP-Port für den Daemon-HTTP (`Earnie_Request_Optimize` / Telemetry inkl. Heartbeat / `status.json`). Überschreibt `system.ehal_http_port`; Standard **8541**. Der Name `EARNIE_EHAL_LOXONE_HTTP_PORT` gilt ebenfalls.                  |
 | `EARNIE_AUTO_START_MAIN`                | `1` = beim Start von `scripts.run_streamlit` automatisch `main.py` starten, falls es nicht schon läuft (Docker-Compose setzt das). Ohne Variable bzw. lokal: aus.                                                                     |
 | `EARNIE_OFFLINE`                        | `1` = keine Loxone-/Live-Verbindung erforderlich. Der Bootstrap füllt leere Entitäts-IDs im Live-Szenario aus den Katalogen. Sinnvoll für die Streamlit Community Cloud. |
-| `EARNIE_OPEN_METEO_CACHE_PATH`          | Verzeichnis für den Open-Meteo-Klimacache (Standard: `data/cache/open_meteo_utc`; das frühere `data/cache/open_meteo` wird nicht mehr gelesen und kann gelöscht werden). Vor allem für Tests und Container mit eigenem Cache-Volume. |
+| `EARNIE_OPEN_METEO_CACHE_PATH`          | Verzeichnis für den Open-Meteo-Klimacache (Standard: `data/cache/open_meteo_utc`; ein Ordner `data/cache/open_meteo` wird nicht gelesen und kann gelöscht werden). Vor allem für Tests und Container mit eigenem Cache-Volume. |
 | `EARNIE_ENERGY_CHARTS_CACHE_PATH`       | Verzeichnis für den Cache der EU-Marktdaten (Standard: `data/cache/energy_charts`): EU-Erzeugung und AT-Börsenpreise von Energy-Charts sowie das Open-Meteo-Archiv des EU-Wettergitters. Earnie legt nur abgeschlossene Tage ab (Energy-Charts älter als zwei Tage, Open-Meteo älter als sieben Tage), jüngere Daten lädt es jedes Mal neu. Ein zweiter Bau des Trainingsdatensatzes für denselben Zeitraum braucht dadurch kaum Netz. Mehrere Backtesting-Prozesse können sich das Verzeichnis teilen. |
 | `EARNIE_OPEN_METEO_AS_OF`               | Pinnt den letzten Archivtag des Open-Meteo-Klimacaches (ISO-Datum, z. B. `2026-10-22`). Der Cache-Schlüssel des laufenden Jahres bleibt dann stabil – für eingefrorene Offline-Läufe. Ein Datum nach dem tatsächlich letzten Archivtag oder ein ungültiges Format bricht mit Fehler ab. |
 | `EARNIE_CLIMATE_REFERENCE_YEAR`         | Archivjahr (JJJJ), das Wärmemodell, Grundlast und Modellprofile statt des letzten vollen Kalenderjahres als Klima-Referenz nehmen – für eingefrorene Studienläufe mit anderem Preisjahr (z. B. `2024`). Ein Jahr nach dem letzten vollen Archivjahr oder ein ungültiger Wert bricht mit Fehler ab. Im Normalbetrieb nicht setzen. |
@@ -326,11 +333,11 @@ Betriebsstatus der wichtigsten Log-, Historien- und Debug-Dateien (Review 2026-0
 | `EARNIE_USAGE_PING`                     | `off` = Kill-Switch: Es wird **nichts** gesendet, auch wenn die Zustimmung in der UI eingeschaltet ist. Andere Werte bzw. nicht gesetzt: Kill-Switch aus, die Zustimmung steuert. Siehe [Nutzungsstatistik](#nutzungsstatistik). |
 
 
-Streamlit-Port-Übersicht (Stacks, Plattformen): [streamlit-ports.md](../dev/streamlit-ports.md).
+Streamlit-Port-Übersicht (Stacks, Plattformen): [streamlit-ports.md](../dev/streamlit-ports.md) (Entwickler-Doku auf Englisch).
 
 ## Nutzungsstatistik
 
-Ab Version 2.7 kann Earnie optional und anonym melden, dass eine Installation aktiv ist (Versionszähler). So sehen wir, wie viele Installationen pro Tag aktiv sind. Es gibt keine Nutzungsanalyse, kein Feature-Tracking und kein Fehlerreporting. Wenn Sie zustimmen, unterstützen Sie damit die Weiterentwicklung von Earnie – vielen Dank!
+Earnie kann optional und anonym melden, dass eine Installation aktiv ist (Versionszähler). So sehen wir, wie viele Installationen pro Tag aktiv sind. Es gibt keine Nutzungsanalyse, kein Feature-Tracking und kein Fehlerreporting. Wenn Sie zustimmen, unterstützen Sie damit die Weiterentwicklung von Earnie – vielen Dank!
 
 **Zustimmung (drei Zustände):** noch nicht gefragt (`unset`), zugestimmt (`on`) oder abgelehnt (`off`). Gesendet wird nur bei `on`.
 
@@ -359,7 +366,7 @@ Wer bereits zugestimmt hat, wird wegen `points` nicht erneut gefragt. Die exakte
 
 ### Earnie-Points
 
-Die Earnie-Points sind eine grobe Größenkennzahl **einer Anlage** (ein Standort). Earnie berechnet sie aus dem **Live-Szenario**, nicht aus Szenarien des Szenarienkonfigurators. Die Seite **Optimierer-Dienst** zeigt sie unter **Earnie-Points dieser Anlage** mit Aufschlüsselung an. Für private, nicht gewerbliche Selbst-Hoster ist Earnie bis **15 Earnie-Points** kostenfrei; größere Anlagen bitte beim Projekt melden. Earnie prüft die Punkte nicht und schränkt bei mehr Punkten nichts ein. Zukünftig dienen sie auch der Zuordnung zu möglichen Abo-Tarifen. Fehlen Angaben im Live-Szenario, zeigt Earnie den Grund an und sendet keine Punkte.
+Die Earnie-Points sind eine grobe Größenkennzahl **einer Anlage** (ein Standort). Earnie berechnet sie aus dem **Live-Szenario**, nicht aus Szenarien des Szenarienkonfigurators. Die Seite **Optimierer-Dienst** zeigt sie unter **Earnie-Points dieser Anlage** mit Aufschlüsselung an. Für private, nicht gewerbliche Selbst-Hoster ist Earnie bis **15 Earnie-Points** kostenfrei; größere Anlagen bitte beim Projekt melden. Earnie prüft die Punkte nicht und schränkt bei mehr Punkten nichts ein. Fehlen Angaben im Live-Szenario, zeigt Earnie den Grund an und sendet keine Punkte.
 
 Regel (Version 3). Jeder Teil wird kaufmännisch auf ganze Punkte gerundet. Ein Ausbau der Anlage (mehr PV, mehr Speicher, eine weitere Wallbox) senkt die Punkte nie:
 
@@ -372,7 +379,7 @@ Regel (Version 3). Jeder Teil wird kaufmännisch auf ganze Punkte gerundet. Ein 
 | Heizstab | nach der Wärmequelle, die er ergänzt: Gas, Öl, Fernwärme 6; Pellets, Holz 3; Wärmepumpe, elektrische Direktheizung 0. |
 | Weitere flexible Großverbraucher | 1 Punkt je von Earnie gesteuertem Verbraucher ab 2,5 kW (z. B. Pool) |
 
-Die Phasenzahl einer Wallbox spielt keine Rolle, und die Größe der PV-Anlage ändert die Punkte für Speicher und Heizstab nicht mehr. Mit dem Wechsel auf Version 3 ändert sich die angezeigte Summe einmal, ohne dass sich an der Anlage etwas ändert.
+Die Phasenzahl einer Wallbox und die Größe der PV-Anlage ändern die Punkte für Speicher und Heizstab nicht.
 
 **Abschalten:**
 
@@ -388,7 +395,7 @@ Lokal liegt der Zustand in `runtime/usage_ping.json`.
 - **IP-Adresse / User-Agent:** Der Empfänger speichert sie **nicht** (kein Access-Log für diese Route). Beim Transport ist die IP-Adresse trotzdem ein personenbezogenes Datum; deshalb steht dieser Hinweis hier.
 - **Speicherung serverseitig:** Die Installations-ID wird mit einem täglich wechselnden Salt gehasht. Gespeichert werden nur Tageszähler, es gibt also keine geräteübergreifende Profilbildung über Tage. Die Earnie-Points gehen nur als Verteilung ein (Histogramm der Punktesummen pro Tag), nicht als Wert je Installation.
 - **Earnie-Points:** eine grobe abgeleitete Zahl ohne Konfigurationsinhalte. Aus ihr lässt sich die Anlage nicht zurückrechnen; sie dient nur der Statistik (keine Lizenz- oder Abrechnungsprüfung).
-- **Hosting:** Der Zähler-Endpunkt läuft auf einem gemieteten VPS bei **hosttech** in der **EU**. Mit dem Hoster besteht ein **Auftragsverarbeitungsvertrag (AV)**.
+- **Hosting:** Der Zähler-Endpunkt läuft auf einem gemieteten VPS bei **easyname** in **Österreich**.
 
 ### Feedback zum Szenario-Explorer
 
@@ -401,13 +408,13 @@ Wurde in einer Sitzung eine Simulation im **Szenario-Explorer** gestartet, kann 
 
 ## Support-Paket (Debug-Dump)
 
-Das Support-Paket hilft, Anzeige- und Optimierungsprobleme nachzuvollziehen, ohne die Produktivdateien erneut zu durchsuchen. Es ist immer verfügbar: Seitenleiste → **Sichern & Übertragen** → **Support-Paket**. Ein Schalter wird nicht mehr gebraucht (der frühere Schlüssel `ui.chart_debug_capture_enabled` wird per Migration entfernt, siehe [Datenmodell 6](#datenmodell-6-wallboxen)).
+Das Support-Paket hilft, Anzeige- und Optimierungsprobleme nachzuvollziehen, ohne die Produktivdateien erneut zu durchsuchen. Es ist immer verfügbar: Seitenleiste → **Sichern & Übertragen** → **Support-Paket**.
 
 Ablauf:
 
 1. Optional Anhänge hochladen (z. B. Screenshots).
 2. Variante wählen:
-   - **Konfiguration + Anhänge herunterladen:** nur das Konfigurations-ZIP (wie unter [Speichern / Laden](../konfiguration/speichern-laden.md)) plus Anhänge – ohne Historie und Logs. Hilft nur bei Fragen, die **nicht** den Live-Betrieb betreffen (Einrichtung, Hausprofil, Szenarien, Backtesting).
+   - **Konfiguration + Anhänge erstellen**, dann **Konfiguration + Anhänge herunterladen:** nur das Konfigurations-ZIP (wie unter [Speichern / Laden](../konfiguration/speichern-laden.md)) plus Anhänge – ohne Historie und Logs. Hilft nur bei Fragen, die **nicht** den Live-Betrieb betreffen (Einrichtung, Hausprofil, Szenarien, Backtesting).
    - **Support-Paket erstellen:** das vollständige Paket für Fragen zum Live-Betrieb. Optional Titel und Symptom eintragen und bei Bedarf **Vollständige Optimierer-Historie beilegen** ankreuzen, dann **Support-Paket erstellen** und anschließend **Support-Paket herunterladen**.
 
 Das vollständige Paket enthält die Optimierungshistorie der Recorder-Tage (wie `recorder_retention_days`, Standard 7) und die aktiven Inputs. Die gesamte Historie seit Inbetriebnahme kommt nur mit dem Häkchen **Vollständige Optimierer-Historie beilegen** hinein; sie macht das Paket deutlich größer. Die Chart-Daten der Oberfläche (UI-Payload) schreibt Earnie mit, wenn die Monitor-Seite in dieser Browser-Sitzung schon geöffnet war (Stand: letzter Besuch der Seite); sonst fehlen sie.
@@ -448,8 +455,10 @@ Das Skript prüft die Pflichtdateien und führt einen Smoke-Pfad aus. Es parst d
 
 - **App zeigt alte Werte:** `optimizer_run_state.json` fehlt oder `main.py` läuft nicht. Kopfzeile im Sankey „Energiefluss (Live)“ prüfen.
 - **Keine Börsenpreise:** Liefert keine Quelle (ENTSO-E, Energy-Charts, aWATTar) und kein Cache einen Preis, bricht der Lauf mit einer Fehlermeldung ab. Netzwerk prüfen; Details im Log (`Day-Ahead …`).
-- **Verbrauchsprofil fehlt oder ist nicht lesbar:** Die Live-Planung braucht die Profile `consumption_profiles.csv` (Grundlast), `total_consumption_profiles.csv` (Gesamtverbrauch) und, für gemessene flexible Verbraucher, `flexible_consumer_profiles.csv`. Earnie berechnet sie aus `cons_data.csv` neu, wenn eine Datei fehlt, dem Grundlast-Profil Stunden fehlen (etwa weil es aus erst wenigen Messstunden entstand), einem gemessenen Verbraucher seine Spalte fehlt oder ein neuer Monat beginnt. Fehlt eine Datei trotzdem, ist sie nicht lesbar oder fehlen ihr Spalten oder Stunden, bricht der Lauf mit `Optimierung abgebrochen: Verbrauchsprofil …` ab. Earnie plant dann nicht mit erfundenen Lastwerten, sondern versucht es im nächsten Zyklus erneut. Abhilfe steht in der Meldung:
-  - `cons_data.csv` fehlt oder ist leer: im Szenario-Explorer **Verbrauchsdaten generieren (synthetisch)** ausführen oder warten, bis gemessene Verbrauchsdaten vorliegen. Der nächste Zyklus berechnet die Profile daraus.
+- **Verbrauchsprofil fehlt oder ist nicht lesbar:** Die Live-Planung braucht die Profile `consumption_profiles.csv` (Grundlast), `total_consumption_profiles.csv` (Gesamtverbrauch) und, für gemessene flexible Verbraucher, `flexible_consumer_profiles.csv`. Earnie berechnet sie aus `cons_data.csv` neu, wenn eine Datei fehlt, einem gemessenen Verbraucher seine Spalte fehlt oder ein neuer Monat beginnt. Fehlt eine Datei trotzdem, ist sie nicht lesbar oder fehlen ihr Spalten oder Stunden, bricht der Lauf mit `Optimierung abgebrochen: Verbrauchsprofil …` ab. Earnie plant dann nicht mit erfundenen Lastwerten, sondern versucht es im nächsten Zyklus erneut. Abhilfe steht in der Meldung:
+  - `cons_data.csv` fehlt oder ist leer: im Szenario-Explorer **Verbrauchsdaten generieren (synthetisch, Messwerte bleiben)** ausführen oder warten, bis gemessene Verbrauchsdaten vorliegen. Der nächste Zyklus berechnet die Profile daraus.
   - Profil-Datei nicht lesbar oder ohne Spalte: die genannte Datei in `runtime/` löschen. Der nächste Zyklus berechnet sie aus `cons_data.csv` neu.
   - In der App erscheint dieselbe Meldung als Fehler, wenn das Live-Cockpit einen Plan rechnen will.
+- **`cons_data.csv` enthält einen Wert, der keine Zahl ist:** Steht in einer Leistungsspalte (`*_kw`) etwas anderes als eine Zahl mit Punkt als Dezimaltrenner (z. B. `1,5` nach einer Bearbeitung in einer Tabellenkalkulation), lädt Earnie die Datei nicht. Die Meldung nennt Spalte und Zeitstempel. Die Zeilen in der Datei korrigieren oder die Verbrauchsdaten neu erzeugen. Eine leere Zelle gilt als 0 kW.
+- **Verbrauchs-Baseline veraltet (Warnung im Live-Monitor):** Für Stunden ohne Messwerte enthält `cons_data.csv` synthetische Werte aus der Hauskonfiguration. Ändert sich die Hauskonfiguration (z. B. Nennleistung, Laufzeiten oder Verbraucher), passen diese Werte und die daraus berechneten Profile nicht mehr; die Planung und die Linie **SoC BL Ziel** rechnen dann mit veralteten Lastformen. Der Live-Monitor zeigt das als Warnung. **Baseline neu erzeugen** schreibt die synthetischen Stunden aus der aktuellen Hauskonfiguration neu, behält alle gemessenen Stunden und berechnet die Profile sofort neu.
 - **Nur Migrations-Assistent nach Update:** Die Config muss angepasst werden, siehe [Update und Migration](#update-und-migration). `main.py` startet erst danach.

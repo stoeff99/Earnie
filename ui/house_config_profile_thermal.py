@@ -101,7 +101,7 @@ def _autoselect_grid_area(session_scope: str, land: str, region_key: str) -> Non
     Keeps *Eigener Arbeitspreis* and a chosen area that lies in the new region; with zero or
     several areas in the region the user picks. The caption under the Netzbereich says why.
     """
-    from house_config.edibert_tariffs import area_in_region, region_grid_area
+    from house_config.tared_tariffs import area_in_region, region_grid_area
     from house_config.own_grid_fee import OWN_AREA
 
     region = str(st.session_state.get(region_key) or "")
@@ -119,7 +119,7 @@ def _autoselect_grid_area(session_scope: str, land: str, region_key: str) -> Non
 
 
 def _render_region_select(*, session_scope: str, land: str) -> str:
-    from house_config.edibert_tariffs import holiday_regions, region_label
+    from house_config.tared_tariffs import holiday_regions, region_label
 
     options = ["", *holiday_regions(land)]
     key = region_widget_key(session_scope, land)
@@ -135,7 +135,7 @@ def _render_region_select(*, session_scope: str, land: str) -> str:
         help=(
             "Bundesland bzw. Kanton für den Feiertagskalender und den Netzbereich: "
             "liegt in der Region genau ein Netzbereich, wird er gesetzt. Nötig für Tarife "
-            "mit Zeitregeln nach Wochentag/Feiertag (Benutzertarife aus Edibert)."
+            "mit Zeitregeln nach Wochentag/Feiertag (Benutzertarife aus Earnie-TarEd)."
         ),
     )
     return str(region or "")
@@ -187,7 +187,7 @@ def _render_pv_default_row(*, session_scope: str) -> tuple[float, float]:
     return float(default_pv_tilt), float(default_pv_azimuth)
 
 def _load_grid_fee_catalog_for_ui() -> dict:
-    from house_config.edibert_tariffs import grid_area_view
+    from house_config.tared_tariffs import grid_area_view
     from runtime_store.persist_paths import resolve_grid_fees_json_path
 
     return grid_area_view(resolve_grid_fees_json_path())
@@ -195,9 +195,9 @@ def _load_grid_fee_catalog_for_ui() -> dict:
 
 def _render_nne_area_fields(
     catalog: dict, *, session_scope: str, land: str, region: str
-) -> tuple[str | None, float]:
+) -> tuple[str | None, float | None]:
     """Netzbereich select plus own Arbeitspreis (user grid area) when chosen."""
-    from house_config.edibert_tariffs import region_grid_area, region_label
+    from house_config.tared_tariffs import region_grid_area, region_label
     from house_config.own_grid_fee import OWN_AREA
 
     areas = catalog["areas"]
@@ -224,28 +224,34 @@ def _render_nne_area_fields(
             f"Einziger Netzbereich in Region {region_label(land, region)} — "
             "wird beim Wählen der Region gesetzt."
         )
-    base_manual = 0.0
+    base_manual: float | None = 0.0
     if area_choice == OWN_AREA:
-        base_manual = float(
-            labeled_number_input(
-                display_label("Netznutzung Arbeitspreis (Cent/kWh)"),
-                min_value=0.0,
-                step=0.001,
-                help=(
-                    "Netznutzungs-Arbeitspreis netto (ohne USt). "
-                    "0 = bewusst kein Netzentgelt."
-                ),
-                ratios=WIDE_LABEL_RATIOS,
-                key=_scoped_key(session_scope, "house_profile_nne_ap"),
-            )
-            or 0.0
+        raw_base = labeled_number_input(
+            display_label("Netznutzung Arbeitspreis (Cent/kWh)"),
+            min_value=0.0,
+            step=0.001,
+            help=(
+                "Netznutzungs-Arbeitspreis netto (ohne USt). "
+                "0 = bewusst kein Netzentgelt."
+            ),
+            ratios=WIDE_LABEL_RATIOS,
+            key=_scoped_key(session_scope, "house_profile_nne_ap"),
         )
+        if raw_base is None:
+            st.error(
+                "Eigener Netznutzungs-Arbeitspreis fehlt (kein eigener Netzbereich für "
+                "dieses Hausprofil im Netzentgelt-Katalog). Arbeitspreis eingeben — bis "
+                "dahin wird das Hausprofil nicht gespeichert."
+            )
+            base_manual = None
+        else:
+            base_manual = float(raw_base)
     return area_choice, base_manual
 
 
 def _resolved_grid_fee(config: dict):
-    """Grid fee of the form's ``netznutzung`` through Edibert; shows the error and returns ``None``."""
-    from house_config.edibert_tariffs import cached_grid_fees, profile_grid_fee
+    """Grid fee of the form's ``netznutzung`` through Earnie-TarEd; shows the error and returns ``None``."""
+    from house_config.tared_tariffs import cached_grid_fees, profile_grid_fee
     from runtime_store.persist_paths import resolve_grid_fees_json_path
 
     try:
@@ -279,7 +285,7 @@ def _grid_parts_text(fee) -> str:
 
 
 def _show_nne_spec_caption(config: dict) -> None:
-    """Resolved prices of the chosen Netzbereich (via Edibert)."""
+    """Resolved prices of the chosen Netzbereich (via Earnie-TarEd)."""
     fee = _resolved_grid_fee(config)
     if fee is None:
         return
@@ -357,8 +363,8 @@ def _render_eur_chf_rate(*, session_scope: str, land: str) -> float | None:
     return float(rate) if rate and float(rate) > 0 else None
 
 
-def _render_location_fields(*, session_scope: str) -> dict:
-    st.subheader("Standort")
+def _render_location_core(*, session_scope: str) -> dict:
+    """Group „Standort“: coordinates, Land, time zone and Region."""
     land_key = _seed_land_widget_key(session_scope)
     latitude, longitude, land = _render_geo_row(
         session_scope=session_scope, land_key=land_key
@@ -369,12 +375,6 @@ def _render_location_fields(*, session_scope: str) -> dict:
     st.caption(f"Zeitzone (aus Land): **{timezone_name}**")
     region = _render_region_select(session_scope=session_scope, land=land)
     eur_chf_rate = _render_eur_chf_rate(session_scope=session_scope, land=land)
-    default_pv_tilt, default_pv_azimuth = _render_pv_default_row(
-        session_scope=session_scope
-    )
-    netznutzung = _render_nne_arbeitspreis(
-        session_scope=session_scope, land=land, region=region
-    )
     return {
         "land": land,
         "region": region,
@@ -382,9 +382,6 @@ def _render_location_fields(*, session_scope: str) -> dict:
         "latitude": latitude,
         "longitude": longitude,
         "timezone_name": timezone_name,
-        "default_pv_tilt": default_pv_tilt,
-        "default_pv_azimuth": default_pv_azimuth,
-        "netznutzung": netznutzung,
     }
 
 def _render_thermal_rc_fields(

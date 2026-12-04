@@ -23,7 +23,7 @@ from data.solar_horizon import (
 )
 from ui.form_layout import labeled_checkbox
 from ui.horizon_bars_component import horizon_bars
-from ui.house_config_profile_session import _scoped_key
+from ui.house_config_profile_session import _scoped_key, horizon_bars_key
 
 # Clockwise from north; azimuth 0° = south, east negative (as for the PV fields).
 DIRECTION_LABELS: tuple[str, ...] = (
@@ -43,11 +43,6 @@ _SUN_DAYS: tuple[tuple[str, int, int, str], ...] = (
 
 def horizon_enabled_key(session_scope: str) -> str:
     return _scoped_key(session_scope, "house_horizon_enabled")
-
-
-def horizon_bars_key(session_scope: str) -> str:
-    """Key of the bar editor. Streamlit forbids ``__`` in a component key, so not ``_scoped_key``."""
-    return f"house-horizon-bars-{session_scope}".replace("__", "_-")
 
 
 def _stored_profile(existing: dict) -> HorizonProfile | None:
@@ -176,7 +171,8 @@ def render_horizon_section(
         return {HORIZON_SOURCE_KEY: SOURCE_NONE, HORIZON_KEY: stored.as_list()}
     paths = _sun_paths(round(float(latitude), 3), round(float(longitude), 3), date.today().year)
     active = active_directions(paths)
-    with st.expander("Horizont in 16 Richtungen", expanded=True):
+    with st.container():
+        st.markdown("**Horizont in 16 Richtungen**")
         st.caption(
             "Höhenwinkel des Horizonts in Grad über der Waagrechten, je Himmelsrichtung "
             "(Azimut wie bei den PV-Feldern: Süd 0°, Ost -90°, West 90°). Balken mit der Maus ziehen oder mit "

@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 import streamlit as st
 
-from scripts.run_backtesting import BACKTESTING_YEAR
+from simulation.backtesting_labels import BACKTESTING_YEAR
 from simulation.backtesting_log import KIND_CRITICALITY_ORDER
 from simulation.backtesting_snapshots import normalize_window_anchor_key
 from simulation.engine import (
@@ -255,21 +255,6 @@ def cases_for_date_and_scenario(
     if cell is None or not cell.in_run:
         return None
     return cell.cases_by_scenario.get(scenario_id)
-
-
-def scenario_ids_for_date(
-    index: dict[date, CalendarCellState],
-    cell_date: date,
-    *,
-    fallback_scenario_ids: list[str],
-) -> list[str]:
-    cell = index.get(cell_date)
-    if cell is None or not cell.in_run:
-        return []
-    from_index = sorted(cell.cases_by_scenario.keys())
-    if from_index:
-        return from_index
-    return list(fallback_scenario_ids)
 
 
 def _month_grid_weeks(year: int, month: int) -> list[list[int | None]]:

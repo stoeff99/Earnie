@@ -374,3 +374,19 @@ def test_deliverable_target_counts_only_slots_in_the_book():
 
     assert deliverable_target_kwh(EV, 41.3, list(range(12)), list(range(8)), dt_h=0.25) == pytest.approx(22.0)
     assert deliverable_target_kwh(EV, 10.0, list(range(12)), None, dt_h=0.25) == 10.0
+def test_l1_runs_on_a_season_mirrored_period(ladder_env, monkeypatch):
+    """The first sunrise window starts at SA₀, two days before the period: the mirror covers it."""
+    from simulation.historical_cache import HistoricalDataCache
+
+    monkeypatch.setattr("data.cons_data_season_mirror.is_season_mirror_enabled", lambda: True)
+    day = pd.Timestamp(LOW_EAUTO_DAY)
+    cache = HistoricalDataCache(season_mirror_window=(day, day))
+    cache.load()
+
+    result = _run_l1({**ladder_env, "cache": cache}, LOW_EAUTO_DAY, LOW_EAUTO_DAY)
+
+    unmirrored = _run_l1(ladder_env, LOW_EAUTO_DAY, LOW_EAUTO_DAY)
+    assert list(result.frame.index) == list(unmirrored.frame.index)
+    assert result.frame["sim_cost"].notna().all()
+    assert result.plausibility.results
+    assert result.plausibility.failed == []

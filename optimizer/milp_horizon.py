@@ -1,4 +1,9 @@
-"""MILP-Horizontmodell: Variablen, Energiebilanz, SOC-Randbedingungen, Zielfunktion."""
+"""MILP-Horizontmodell: Variablen, Energiebilanz, SOC-Randbedingungen, Zielfunktion.
+
+Import facade: plant battery helpers live in ``optimizer.milp_plant`` and the control-slot
+constraints in ``optimizer.milp_control_slot``; both are re-exported here. Patch a moved name
+in the sibling that uses it (see ``.cursor/rules/import-facades.mdc``).
+"""
 from __future__ import annotations
 
 import logging
@@ -8,8 +13,24 @@ import pulp
 
 logger = logging.getLogger(__name__)
 
+from data.feed_in_prices import k_push_act_for_matrix_row
+
+from . import battery as bat_mod
 from .battery import effective_p_act
 from .consumer_power import power_limits_kw
+from .milp_control_slot import (  # noqa: F401  (re-exported)
+    _add_control_slot_constraints,
+    _add_self_consumption_coupling,
+)
+from .milp_plant import (  # noqa: F401  (re-exported)
+    coerce_battery_params_list,
+    plant_battery_params,
+    plant_energy_params,
+    plant_soc_params,
+    plant_soc_percent,
+    plant_soc_view,
+    primary_battery_with_plant_power,
+)
 from .eauto_milp import milp_binary_charge_kw
 from .milp_consumers import (
     _add_consumer_power_variables,
@@ -31,8 +52,6 @@ from optimizer.milp_horizon_extras import (  # noqa: F401  (re-exported)
     _add_soc_equality_constraint,
     _add_sunrise_soc_min_constraint,
     _add_terminal_soc_constraint,
-    _add_virtual_reserve_asap_charge,
-    _add_virtual_reserve_deadline_charge,
     _terminal_soc_energy_kwh,
 )
 from optimizer.milp_horizon_types import (  # noqa: F401  (re-exported)
@@ -51,161 +70,6 @@ EMPTY_MILP_PLAN = {
 }
 
 
-def coerce_battery_params_list(
-    battery_params: dict | list[dict] | None,
-) -> list[dict]:
-    """Normalize singular or list battery params for multi-ESS MILP (2.7.c)."""
-    if battery_params is None:
-        return []
-    if isinstance(battery_params, list):
-        return [dict(item) for item in battery_params if isinstance(item, dict)]
-    if isinstance(battery_params, dict):
-        return [dict(battery_params)]
-    return []
-
-
-def primary_battery_with_plant_power(batteries: list[dict]) -> dict:
-    """The first battery with the charge, discharge and standby power of all batteries.
-
-    Capacity, SoC limits, efficiency, ``control`` and the virtual reserve keys are those of the
-    first battery. The MILP's grid balance needs the power of all; the virtual reserve and the
-    trivial-window check refer to the first battery. It is not a model of the whole plant: the
-    plan's SoC (``model.e_batt``) is the plant's (``plant_soc_view``), and the simulation and the
-    charts use ``plant_battery_params``.
-    """
-    if not batteries:
-        return {
-            "battery_capacity_kwh": 0.0,
-            "min_soc": 0.0,
-            "max_soc": 100.0,
-            "max_charge_power_kw": 0.0,
-            "max_discharge_power_kw": 0.0,
-            "max_power_kw": 0.0,
-            "efficiency": 1.0,
-            "standby_power_kw": 0.0,
-            "control": "full",
-        }
-    agg = dict(batteries[0])
-    agg["standby_power_kw"] = sum(
-        float(b.get("standby_power_kw") or 0.0) for b in batteries
-    )
-    agg["max_charge_power_kw"] = sum(
-        float(b.get("max_charge_power_kw", b.get("max_power_kw") or 0.0) or 0.0)
-        for b in batteries
-    )
-    agg["max_discharge_power_kw"] = sum(
-        float(b.get("max_discharge_power_kw", b.get("max_power_kw") or 0.0) or 0.0)
-        for b in batteries
-    )
-    agg["max_power_kw"] = max(agg["max_charge_power_kw"], agg["max_discharge_power_kw"])
-    return agg
-
-
-def plant_battery_params(batteries: list[dict]) -> dict:
-    """One battery that stands for all of ``batteries`` (simulation and charts).
-
-    Power and standby are summed and the capacity is the sum. The SoC limits are the summed
-    energy limits as a share of that capacity, so the usable energy equals that of the single
-    batteries. The efficiency is capacity-weighted. With one battery the result is that of
-    ``primary_battery_with_plant_power``. Keys that describe one battery (``id``, ``label``,
-    virtual reserve) stay those of the first.
-
-    Raises ``ValueError`` when the batteries have different ``control`` modes: one battery
-    cannot stand for a plant that is only partly controllable.
-    """
-    if len(batteries) >= 2:
-        from house_config.battery_control import control_from_battery_params
-
-        controls = {str(b.get("id") or "?"): control_from_battery_params(b) for b in batteries}
-        if len(set(controls.values())) > 1:
-            raise ValueError(
-                "House batteries with different control modes cannot be simulated as one plant "
-                f"battery: {controls}."
-            )
-    return plant_energy_params(batteries)
-
-
-def plant_energy_params(batteries: list[dict]) -> dict:
-    """``plant_battery_params`` without the check of the control modes (``control`` of the first)."""
-    agg = primary_battery_with_plant_power(batteries)
-    if len(batteries) < 2:
-        return agg
-    capacities = [float(b.get("battery_capacity_kwh") or 0.0) for b in batteries]
-    total = sum(capacities)
-    agg["battery_capacity_kwh"] = total
-    if total <= 0.0:
-        # No energy to weight by: the limits of the first battery stay, they bound nothing.
-        return agg
-    for key in ("min_soc", "max_soc", "efficiency"):
-        agg[key] = sum(cap * float(b[key]) for cap, b in zip(capacities, batteries)) / total
-    return agg
-
-
-def plant_soc_percent(batteries: list[dict], soc_by_id: dict[str, float]) -> float:
-    """SoC of the plant battery (``plant_battery_params``): stored energy over total capacity.
-
-    Raises ``ValueError`` when a battery with capacity has no SoC in ``soc_by_id`` or the
-    batteries have no capacity at all.
-    """
-    energy = 0.0
-    total = 0.0
-    for index, battery in enumerate(batteries):
-        capacity = float(battery.get("battery_capacity_kwh") or 0.0)
-        if capacity <= 0.0:
-            continue
-        ess_id = str(battery.get("id") or f"ess_{index}").strip() or f"ess_{index}"
-        if ess_id not in soc_by_id:
-            raise ValueError(
-                f"Plant SoC: no SoC for house battery '{ess_id}' (have: {sorted(soc_by_id)})."
-            )
-        energy += capacity * float(soc_by_id[ess_id])
-        total += capacity
-    if total <= 0.0:
-        raise ValueError("Plant SoC: the house batteries have no capacity.")
-    return energy / total
-
-
-
-
-def plant_soc_params(model: MilpHorizonModel, battery_params: dict) -> dict:
-    """Battery that the plan's SoC (``model.e_batt``) refers to.
-
-    ``battery_params`` with one house battery in the model. With several, ``model.e_batt`` is the
-    energy of all house batteries and the battery is the plant battery over the house batteries
-    of the model (``plant_battery_params`` without ``id`` and ``label``, so the plan values are
-    those of the plant; ``control``, ``ac_connection`` and the virtual reserve keys are those of
-    the first battery, the one the live cycle commands).
-    """
-    ess_ids = list(model.ess_ids or [])
-    if len(ess_ids) < 2:
-        return battery_params
-    params_by_id = model.battery_params_by_id or {}
-    params = plant_energy_params([params_by_id[eid] for eid in ess_ids])
-    params.pop("id", None)
-    params.pop("label", None)
-    return params
-
-
-def plant_soc_view(
-    model: MilpHorizonModel, current_soc: float, battery_params: dict
-) -> tuple[float, dict]:
-    """Start SoC and battery that the plan's SoC (``model.e_batt``) refers to.
-
-    With one house battery in the model these are ``current_soc`` and ``battery_params``. With
-    several, the plant SoC at the plan start (from each battery's own start SoC; ``current_soc``
-    is not used) and ``plant_soc_params``.
-    """
-    params = plant_soc_params(model, battery_params)
-    if params is battery_params:
-        return float(current_soc), battery_params
-    capacity = float(params.get("battery_capacity_kwh") or 0.0)
-    if capacity <= 0.0:
-        raise ValueError(f"MILP: the house batteries {model.ess_ids} have no capacity.")
-    if model.plant_start_energy_kwh is None:
-        raise ValueError("MILP model without plant start energy (plant_start_energy_kwh).")
-    return float(model.plant_start_energy_kwh) / capacity * 100.0, params
-
-
 def _normalize_fixed_flex_by_t(
     fixed_flex_kw_t0_or_by_t: float | dict[int, float] | None,
 ) -> dict[int, float]:
@@ -222,8 +86,52 @@ def _normalize_fixed_flex_by_t(
     }
 
 
+def _exclusivity_slots(
+    matrix: list[dict[str, Any]],
+    horizon: int,
+    batteries: list[dict],
+    fallback_k_push: float | None,
+) -> tuple[list[bool], list[bool]]:
+    """Slots that need the buy/sell and the charge/discharge binary.
 
+    Splitting a signed power into two non-negative parts is exact in an LP as long as running
+    both at once cannot pay: buying and selling at once loses money while the sell price is
+    below the buy price, and charging and discharging at once only burns energy through the
+    round-trip losses, which pays only when energy is worth nothing or less. So a slot needs
+    - ``delta_import`` when the sell price reaches the buy price, or for every slot when a
+      battery runs ``limits_only`` / ``read_only`` (their control constraints use it);
+    - ``delta_charge`` when the buy or the sell price is zero or below.
+    ``fallback_k_push`` ``None`` and a row without ``k_push_act``: every slot keeps both
+    binaries (callers without prices); rows that carry their price are analysed as usual.
+    Vendor mode keeps them too: its export rules would be dodged by running both at once.
+    A plan that still runs both at once is reported after the solve (``simultaneous_flow_slots``).
+    """
+    from .milp_vendor_mode import plan_vendor_mode_enabled
 
+    if plan_vendor_mode_enabled() or (
+        fallback_k_push is None
+        and any(row.get("k_push_act") is None for row in matrix[:horizon])
+    ):
+        return [True] * horizon, [True] * horizon
+    from house_config.battery_control import (
+        BATTERY_CONTROL_LIMITS_ONLY,
+        BATTERY_CONTROL_READ_ONLY,
+        control_from_battery_params,
+    )
+
+    restricted = any(
+        control_from_battery_params(bat)
+        in (BATTERY_CONTROL_LIMITS_ONLY, BATTERY_CONTROL_READ_ONLY)
+        for bat in batteries
+    )
+    need_import: list[bool] = []
+    need_charge: list[bool] = []
+    for row in matrix[:horizon]:
+        k_buy = float(row["k_act"])
+        k_sell = k_push_act_for_matrix_row(row, fallback_k_push)
+        need_import.append(restricted or k_sell >= k_buy)
+        need_charge.append(k_buy <= 0.0 or k_sell <= 0.0)
+    return need_import, need_charge
 
 
 def _create_grid_battery_vars(
@@ -235,8 +143,13 @@ def _create_grid_battery_vars(
     *,
     inverter_params: dict | list[dict] | None = None,
     pv_systems: list[dict] | None = None,
+    fallback_k_push: float | None = None,
 ) -> _GridBatteryVars:
-    """LpVariables für Netzbezug/-einspeisung, Lade-/Entladeleistung und SOC-Energie."""
+    """LpVariables für Netzbezug/-einspeisung, Lade-/Entladeleistung und SOC-Energie.
+
+    ``delta_charge`` / ``delta_import`` hold ``None`` in slots that need no binary
+    (``_exclusivity_slots``).
+    """
     inverters = coerce_inverter_params_list(inverter_params)
     pv_list = coerce_pv_systems_list(pv_systems)
     batteries = filter_house_balance_batteries(
@@ -258,6 +171,7 @@ def _create_grid_battery_vars(
             }
         ]
     load_params = primary_battery_with_plant_power(batteries)
+    need_import, need_charge = _exclusivity_slots(matrix, horizon, batteries, fallback_k_push)
     ess_ids: list[str] = []
     params_by_id: dict[str, dict] = {}
     p_charge_by_ess: dict[str, list] = {}
@@ -293,6 +207,8 @@ def _create_grid_battery_vars(
         ]
         delta_charge_by_ess[ess_id] = [
             pulp.LpVariable(f"delta_charge_{slug}_{t}", cat=pulp.LpBinary)
+            if need_charge[t]
+            else None
             for t in range(horizon)
         ]
 
@@ -347,7 +263,8 @@ def _create_grid_battery_vars(
     max_pv = max((_slot_house_pv(row) for row in matrix[:horizon]), default=0.0)
     big_m_grid = max(max_load + max_flex_power + max_power, max_pv + max_power, 50.0)
     delta_import = [
-        pulp.LpVariable(f"delta_import_{t}", cat=pulp.LpBinary) for t in range(horizon)
+        pulp.LpVariable(f"delta_import_{t}", cat=pulp.LpBinary) if need_import[t] else None
+        for t in range(horizon)
     ]
     return _GridBatteryVars(
         p_grid_buy=p_grid_buy,
@@ -469,20 +386,24 @@ def _add_slot_power_balance_and_soc(
         )
         max_ess = max(max_c, max_d)
         delta = grid_vars.delta_charge_by_ess[eid][t]
-        prob += grid_vars.p_charge_by_ess[eid][t] <= max_ess * delta
-        prob += grid_vars.p_discharge_by_ess[eid][t] <= max_ess * (1 - delta)
+        if delta is not None:
+            prob += grid_vars.p_charge_by_ess[eid][t] <= max_ess * delta
+            prob += grid_vars.p_discharge_by_ess[eid][t] <= max_ess * (1 - delta)
         efficiency = float(bat.get("efficiency") or 1.0)
         e_batt = grid_vars.e_batt_by_ess[eid]
         prev_e = e_init_by_ess[eid] if t == 0 else e_batt[t - 1]
-        prob += (
-            e_batt[t]
-            == prev_e
-            + (
-                grid_vars.p_charge_by_ess[eid][t] * efficiency
-                - grid_vars.p_discharge_by_ess[eid][t] / efficiency
-            )
-            * dt_h
+        # Idle drain (Reserve P4) only where the slot's bounds hold the battery above the drain
+        # floor (reserve floor, device min SoC): there it is certain and a constant. Elsewhere
+        # the plan leaves it out (no binary per slot, decision 2026-11-24); the simulation keeps
+        # it (``apply_soc_change``).
+        start_low = e_init_by_ess[eid] if t == 0 else e_batt[t - 1].lowBound
+        drain_kwh = bat_mod.certain_idle_drain_kwh(
+            bat, start_low, e_batt[t].lowBound, dt_h=dt_h
         )
+        prob += e_batt[t] == prev_e + (
+            grid_vars.p_charge_by_ess[eid][t] * efficiency
+            - grid_vars.p_discharge_by_ess[eid][t] / efficiency
+        ) * dt_h - drain_kwh
         _add_control_slot_constraints(
             prob,
             bat,
@@ -517,11 +438,12 @@ def _add_slot_power_balance_and_soc(
         + p_charge[t]
         + grid_vars.p_pv_curtail[t]
     )
-    prob += p_grid_buy[t] <= big_m_grid * delta_import[t]
-    sell_upper = big_m_grid
-    if export_cap_kw is not None:
-        sell_upper = min(big_m_grid, max(0.0, float(export_cap_kw)))
-    prob += p_grid_sell[t] <= sell_upper * (1 - delta_import[t])
+    if delta_import[t] is not None:
+        prob += p_grid_buy[t] <= big_m_grid * delta_import[t]
+        sell_upper = big_m_grid
+        if export_cap_kw is not None:
+            sell_upper = min(big_m_grid, max(0.0, float(export_cap_kw)))
+        prob += p_grid_sell[t] <= sell_upper * (1 - delta_import[t])
     if export_cap_kw is not None:
         prob += p_grid_sell[t] <= max(0.0, float(export_cap_kw))
 
@@ -616,81 +538,66 @@ def _add_power_balance_and_soc_dynamics(
     return relaxed_soc_bounds
 
 
-def _add_control_slot_constraints(
-    prob: pulp.LpProblem,
-    battery_params: dict,
+def _apply_reserve_price_floor(
+    matrix: list[dict[str, Any]],
+    horizon: int,
+    grid_vars: _GridBatteryVars,
+    current_soc: float,
+    current_soc_by_id: dict[str, float] | None,
     *,
-    t: int,
-    p_pv: float,
-    p_con: float,
-    p_flex,
-    p_grid_buy,
-    p_grid_sell,
-    p_charge,
-    p_discharge,
-    delta_import,
-    max_power: float,
-    big_m_grid: float,
-    suffix: str = "",
-    apply_self_consumption: bool = True,
-) -> None:
-    """Apply limits_only / read_only envelope (full = no extra constraints)."""
-    from house_config.battery_control import (
-        BATTERY_CONTROL_LIMITS_ONLY,
-        BATTERY_CONTROL_READ_ONLY,
-        control_from_battery_params,
-    )
+    dt_h: float,
+) -> tuple[list[float], float] | None:
+    """Raise the primary battery's energy bound in the slots where the reserve pays (Reserve P2).
 
-    control = control_from_battery_params(battery_params)
-    if control not in (BATTERY_CONTROL_LIMITS_ONLY, BATTERY_CONTROL_READ_ONLY):
-        return
-    # No grid charge / no battery export
-    prob += p_charge <= max_power * (1 - delta_import)
-    prob += p_discharge <= max_power * delta_import
-    # Charge from PV only; discharge covers house load only
-    prob += p_charge <= float(p_pv)
-    prob += p_discharge <= p_con + p_flex
-    if control == BATTERY_CONTROL_READ_ONLY and apply_self_consumption:
-        _add_self_consumption_coupling(
-            prob,
-            t=t,
-            p_pv=float(p_pv),
-            p_con=float(p_con),
-            p_flex=p_flex,
-            p_grid_buy=p_grid_buy,
-            p_grid_sell=p_grid_sell,
-            p_charge=p_charge,
-            p_discharge=p_discharge,
-            big_m=max(big_m_grid, max_power, 1.0),
-            suffix=suffix,
+    Returns the lower bound per slot (kWh, end of slot) and the primary battery's start energy,
+    or ``None`` without a virtual reserve.
+    A start inside the tolerance band at the floor is held (Reserve P3, ``banded_floor_kwh``);
+    a floor the battery cannot reach from its start energy is lowered to what it can reach
+    (``reachable_floor_kwh``). A start below the base ``min_soc`` is led back by
+    ``add_soc_recovery_constraints`` with these per-slot bounds.
+    """
+    from .ess_min_soc import device_bound_kwh
+    from .reserve_price_floor import effective_floor_kwh
+
+    primary_id = grid_vars.ess_ids[0]
+    bat = grid_vars.battery_params_by_id[primary_id]
+    e_init = _initial_energy_by_ess(grid_vars, current_soc, current_soc_by_id)[primary_id]
+    effective = effective_floor_kwh(bat, matrix, horizon=horizon, e_init=e_init, dt_h=dt_h)
+    # The device's own minimum SoC (set_ess_min_soc): it does not discharge below it, so the
+    # plan must not either; ``min(…, e_init)`` never forces a charge (design ess-min-soc).
+    device_bound = device_bound_kwh(bat, e_init)
+    if effective is None and device_bound is None:
+        return None
+    e_vars = grid_vars.e_batt_by_ess[primary_id]
+    floors = effective[1] if effective is not None else [float(v.lowBound) for v in e_vars]
+    for e_var, floor in zip(e_vars, floors):
+        if device_bound is not None:
+            floor = max(floor, device_bound)
+        if floor > float(e_var.lowBound) + 1e-9:
+            e_var.lowBound = min(floor, float(e_var.upBound))
+    if effective is None:
+        # No virtual reserve: the device bound never lies above the start energy, so nothing
+        # has to be built (``reserve_floor_kwh`` stays the reserve's own).
+        return None
+    return [float(v.lowBound) for v in e_vars], e_init
+
+
+def _sink_held_bounds(
+    grid_vars: _GridBatteryVars, e_init_by_ess: dict[str, float], *, dt_h: float
+) -> None:
+    """Let held lower bounds above the drain floor follow the idle drain (Reserve P4).
+
+    The inverter holds the charge only at its minimum SoC; above it the battery drains unless
+    the plan charges. A held bound that did not sink would make the plan top up the drain.
+    """
+    for eid in grid_vars.ess_ids:
+        e_vars = grid_vars.e_batt_by_ess[eid]
+        lows = [float(v.lowBound) for v in e_vars]
+        sunk = bat_mod.sink_bounds_with_idle_drain(
+            grid_vars.battery_params_by_id[eid], lows, start_kwh=e_init_by_ess[eid], dt_h=dt_h
         )
-
-
-def _add_self_consumption_coupling(
-    prob: pulp.LpProblem,
-    *,
-    t: int,
-    p_pv: float,
-    p_con: float,
-    p_flex,
-    p_grid_buy,
-    p_grid_sell,
-    p_charge,
-    p_discharge,
-    big_m: float,
-    suffix: str = "",
-) -> None:
-    """Pin battery+grid to residual split (greedy self-consumption accounting)."""
-    tag = f"_{suffix}" if suffix else ""
-    surplus = pulp.LpVariable(f"sc_surplus{tag}_{t}", lowBound=0)
-    deficit = pulp.LpVariable(f"sc_deficit{tag}_{t}", lowBound=0)
-    delta_surplus = pulp.LpVariable(f"sc_delta_surplus{tag}_{t}", cat="Binary")
-    residual = p_pv - p_con - p_flex
-    prob += surplus - deficit == residual
-    prob += surplus <= big_m * delta_surplus
-    prob += deficit <= big_m * (1 - delta_surplus)
-    prob += p_charge + p_grid_sell == surplus
-    prob += p_discharge + p_grid_buy == deficit
+        for e_var, low in zip(e_vars, sunk):
+            e_var.lowBound = low
 
 
 def _build_milp_model(
@@ -709,6 +616,7 @@ def _build_milp_model(
     current_soc_by_id: dict[str, float] | None = None,
     inverter_params: dict | list[dict] | None = None,
     pv_systems: list[dict] | None = None,
+    fallback_k_push: float | None = None,
 ) -> MilpHorizonModel:
     dt_h = validate_dt_h(dt_h)
     prob = pulp.LpProblem("Energy_Cost_Minimization", pulp.LpMinimize)
@@ -721,6 +629,7 @@ def _build_milp_model(
         fixed_flex_by_t,
         inverter_params=inverter_params,
         pv_systems=pv_systems,
+        fallback_k_push=fallback_k_push,
     )
     consumer_vars = _add_consumer_var_block(
         prob,
@@ -731,6 +640,17 @@ def _build_milp_model(
         ev_milp_params_by_id,
         consumer_continue_on,
     )
+    reserve_floor = _apply_reserve_price_floor(
+        matrix, horizon, grid_vars, current_soc, current_soc_by_id, dt_h=dt_h
+    )
+    _sink_held_bounds(
+        grid_vars,
+        _initial_energy_by_ess(grid_vars, current_soc, current_soc_by_id),
+        dt_h=dt_h,
+    )
+    if reserve_floor is not None:
+        primary = grid_vars.e_batt_by_ess[grid_vars.ess_ids[0]]
+        reserve_floor = ([float(v.lowBound) for v in primary], reserve_floor[1])
     relaxed_soc_bounds = _add_power_balance_and_soc_dynamics(
         prob,
         matrix,
@@ -769,6 +689,8 @@ def _build_milp_model(
         battery_params_by_id=dict(grid_vars.battery_params_by_id),
         p_pv_curtail=list(grid_vars.p_pv_curtail),
         relaxed_soc_bounds_percent=relaxed_soc_bounds or None,
+        reserve_floor_kwh=reserve_floor[0] if reserve_floor else None,
+        reserve_start_kwh=reserve_floor[1] if reserve_floor else None,
         plant_start_energy_kwh=sum(
             _initial_energy_by_ess(grid_vars, current_soc, current_soc_by_id).values()
         ),
@@ -776,16 +698,27 @@ def _build_milp_model(
 
 
 
+SIMULTANEOUS_FLOW_TOL_KW = 1e-4
 
 
+def simultaneous_flow_slots(model: MilpHorizonModel) -> dict[str, list[int]]:
+    """Slots of a solved plan that buy and sell, or charge and discharge one battery, at once.
 
+    Only possible in slots without the binary (``_exclusivity_slots``); empty lists when the
+    price rule held.
+    """
+    tol = SIMULTANEOUS_FLOW_TOL_KW
 
+    def both(a: pulp.LpVariable, b: pulp.LpVariable) -> bool:
+        return (a.varValue or 0.0) > tol and (b.varValue or 0.0) > tol
 
-
-
-
-
-
-
-
-
+    grid = [t for t in range(model.horizon) if both(model.p_grid_buy[t], model.p_grid_sell[t])]
+    battery = sorted(
+        {
+            t
+            for eid in (model.p_charge_by_ess or {})
+            for t in range(model.horizon)
+            if both(model.p_charge_by_ess[eid][t], model.p_discharge_by_ess[eid][t])
+        }
+    )
+    return {"grid": grid, "battery": battery}

@@ -25,6 +25,7 @@ from ui.form_layout import (
     labeled_selectbox,
     labeled_text_input,
 )
+from ui.house_config_battery_io import NO_LIVE_PROFILE_FOR_POWERSTATION
 from ui.house_config_io import list_batteries
 from ui.planning_battery_inverter import (
     default_inverter_id_for_new_house,
@@ -43,14 +44,19 @@ from ui.planning_battery_state import (
 
 
 def _manual_consumer_options() -> tuple[list[str], dict[str, str]]:
-    """Manual consumer ids from house profiles for Powerstation attachment."""
+    """Manual consumer ids of the live house profile for Powerstation attachment.
+
+    The links belong to the live profile (``sync_consumers_from_powerstation_attached``).
+    """
+    from ui.house_config_entities_io import resolve_live_profile_id
     from ui.house_config_io import load_house_profiles
 
     options: list[str] = [""]
     labels: dict[str, str] = {"": "— Verbraucher wählen —"}
     try:
         doc = load_house_profiles()
-    except Exception:
+    except (OSError, ValueError) as exc:
+        st.error(f"Hausprofile nicht lesbar — Verbraucher-Auswahl leer: {exc}")
         return options, labels
     # load_house_profiles_document normalizes profiles to dict[id → profile].
     raw_profiles = doc.get("profiles") or {}
@@ -60,8 +66,12 @@ def _manual_consumer_options() -> tuple[list[str], dict[str, str]]:
         profile_iter = raw_profiles
     else:
         profile_iter = []
+    live_id = resolve_live_profile_id(doc)
+    if not live_id:
+        st.caption(NO_LIVE_PROFILE_FOR_POWERSTATION)
+        return options, labels
     for profile in profile_iter:
-        if not isinstance(profile, dict):
+        if not isinstance(profile, dict) or str(profile.get("id") or "") != live_id:
             continue
         for consumer in profile.get("consumers") or []:
             if not isinstance(consumer, dict):
@@ -214,7 +224,8 @@ def _render_battery_power_efficiency(
     )
     efficiency = labeled_number_input(
         "Wirkungsgrad Chemie (η_batt)",
-        min_value=0.5,
+        # Same range as the validation (0, 1]: a narrower bound clamps a stored value.
+        min_value=0.0,
         max_value=1.0,
         step=0.01,
         key=_scoped_key(session_scope, "planning_battery_efficiency"),
@@ -244,6 +255,7 @@ def _virtual_ps_inherited_ui_fields(
         "max_soc": float(fill["battery_max_soc"]),
         "threshold_percent": float(fill["threshold_power"]) * 100.0,
         "standby_power": float(fill["standby_power_kw"]),
+        "idle_drain": 0.0,
         "control": fill["control"],
         "battery_wear": dict(fill["battery_wear"]),
         "inverter_id": "",
@@ -307,6 +319,21 @@ def _render_battery_core_fields(session_scope: str) -> dict:
     }
 
 
+def _render_idle_drain_suggestion() -> None:
+    """Caption with the live-learned idle drain (Reserve P4), when there is one."""
+    from runtime_store.idle_drain_learner import learned_idle_drain
+
+    learned = learned_idle_drain()
+    drain = learned.get("drain_kw")
+    if drain is None:
+        return
+    st.caption(
+        f"Gelernt im Live-Betrieb ({learned.get('battery_id') or '?'}, "
+        f"{learned.get('episodes')} Messabschnitte): {float(drain):.3f} kW. "
+        "Wird nicht automatisch übernommen."
+    )
+
+
 def _render_battery_regulates_on(session_scope: str) -> str:
     regulates_labels = {
         REGULATES_ON_GRID: "Netz-Zähler (Eigenverbrauch / Zero-Export)",
@@ -355,7 +382,8 @@ def _render_battery_limit_fields(
     )
     threshold_percent = labeled_number_input(
         "Leistungs-Schwelle (%)",
-        min_value=1.0,
+        # Same range as the validation (0, 100] %: a narrower bound clamps a stored value.
+        min_value=0.0,
         max_value=100.0,
         help="Anteil der größeren von Max. Lade-/Entladeleistung.",
         key=_scoped_key(session_scope, "planning_battery_threshold"),
@@ -367,6 +395,17 @@ def _render_battery_limit_fields(
         help="Dauerhafte AC-Eigenleistung der Batterie (24/7 Verbrauch).",
         key=_scoped_key(session_scope, "planning_battery_standby"),
     )
+    idle_drain = labeled_number_input(
+        "Selbstentladung (kW)",
+        min_value=0.0,
+        step=0.005,
+        format="%.3f",
+        help="Energie, die im Leerlauf direkt aus dem Speicher verschwindet "
+        "(DC-seitig, bis zum minimalen SoC). Getrennt von der Standby-Leistung, "
+        "die als Hausverbrauch zählt. 0 = keine.",
+        key=_scoped_key(session_scope, "planning_battery_idle_drain"),
+    )
+    _render_idle_drain_suggestion()
     control_labels = [CONTROL_LABELS_DE[v] for v in sorted(BATTERY_CONTROL_VALUES)]
     control_label = labeled_selectbox(
         "Steuerbarkeit",
@@ -384,6 +423,7 @@ def _render_battery_limit_fields(
         "buffer_soc": buffer_soc,
         "threshold_percent": threshold_percent,
         "standby_power": standby_power,
+        "idle_drain": idle_drain,
         "control": control,
     }
     if str(bat_type or "house").strip().lower() == "house":

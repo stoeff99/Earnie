@@ -251,49 +251,60 @@ def _perform_house_profile_save(
     try:
         from ui.house_config_historical_csv import historical_csv_save_fields
 
-        from house_config.own_grid_fee import persist_own_grid_fee
+        from house_config.own_grid_fee import persist_own_grid_fee, stored_own_grid_fee
+        from ui.house_config_io import check_house_profile
 
         hist = historical_csv_save_fields(session_scope, existing)
-        netznutzung = persist_own_grid_fee(
+        profile = {
+            "id": profile_id,
+            "label": label.strip() or profile_id,
+            "annual_kwh": float(annual_kwh),
+            "absent_mode": bool(absent_mode),
+            "land": location.get("land", "AT"),
+            "region": location.get("region", ""),
+            "eur_chf_rate": location.get("eur_chf_rate"),
+            "latitude": location["latitude"],
+            "longitude": location["longitude"],
+            "default_pv_tilt": location["default_pv_tilt"],
+            "default_pv_azimuth": location["default_pv_azimuth"],
+            **stored_horizon_fields(location),
+            **stored_correction_fields(location),
+            **stored_fog_check_fields(location),
+            "netznutzung": stored_own_grid_fee(
+                location["netznutzung"], profile_id=profile_id
+            ),
+            "consumers": resolved,
+            "total_profile_csv": hist["total_profile_csv"],
+            "pv_profile_csv": hist["pv_profile_csv"],
+            "battery_profile_csv": hist.get("battery_profile_csv", ""),
+            "grid_profile_csv": hist.get("grid_profile_csv", ""),
+            "historical_csv_source": hist["historical_csv_source"],
+            "baseload_distribution": hist.get(
+                "baseload_distribution", "equal"
+            ),
+            **_balance_signs_payload(hist),
+            **house_heating_payload(heating),
+            **_vat_payload(existing),
+        }
+        # Checks first (label, baseload, heating catalog): a rejected save must not
+        # have written the profile's own grid-fee area already.
+        check_house_profile(profile)
+        profile["netznutzung"] = persist_own_grid_fee(
             location["netznutzung"],
             profile_id=profile_id,
             profile_label=label.strip() or profile_id,
             land=location.get("land"),
         )
-        upsert_house_profile(
-            {
-                "id": profile_id,
-                "label": label.strip() or profile_id,
-                "annual_kwh": float(annual_kwh),
-                "absent_mode": bool(absent_mode),
-                "land": location.get("land", "AT"),
-                "region": location.get("region", ""),
-                "eur_chf_rate": location.get("eur_chf_rate"),
-                "latitude": location["latitude"],
-                "longitude": location["longitude"],
-                "default_pv_tilt": location["default_pv_tilt"],
-                "default_pv_azimuth": location["default_pv_azimuth"],
-                **stored_horizon_fields(location),
-                **stored_correction_fields(location),
-                **stored_fog_check_fields(location),
-                "netznutzung": netznutzung,
-                "consumers": resolved,
-                "total_profile_csv": hist["total_profile_csv"],
-                "pv_profile_csv": hist["pv_profile_csv"],
-                "battery_profile_csv": hist.get("battery_profile_csv", ""),
-                "grid_profile_csv": hist.get("grid_profile_csv", ""),
-                "historical_csv_source": hist["historical_csv_source"],
-                "baseload_distribution": hist.get(
-                    "baseload_distribution", "equal"
-                ),
-                **_balance_signs_payload(hist),
-                **house_heating_payload(heating),
-                **_vat_payload(existing),
-            }
-        )
+        links_warning = upsert_house_profile(profile)
     except ValueError as exc:
         st.error(str(exc))
         return None
+    if links_warning:
+        # A rerun below drops a direct st.warning: queue it for the next run then.
+        if is_new or not from_auto:
+            flash("warning", links_warning)
+        else:
+            st.warning(links_warning)
     st.session_state[_SESSION_FILE_STAMP_KEY] = _house_profiles_file_stamp()
     if is_new:
         saved_profile = load_house_profiles().get("profiles", {}).get(profile_id, {})
@@ -333,7 +344,6 @@ def _render_house_profile_save(
         require_saved,
         seed_persisted,
     )
-    from ui.house_config_io import house_profile_write_pending
     from ui.house_config_historical_csv import historical_csv_save_fields
 
     ready = bool(str(label or "").strip()) and location.get("latitude") is not None
@@ -346,7 +356,89 @@ def _render_house_profile_save(
         label=label,
         profile_ids=set(profile_ids),
     )
-    payload = {
+    payload = _house_profile_payload(
+        profile_id=profile_id,
+        label=label,
+        annual_kwh=annual_kwh,
+        absent_mode=absent_mode,
+        location=location,
+        resolved=resolved,
+        hist=hist,
+        heating=heating,
+        existing=existing,
+    )
+
+    if is_new:
+        # "— neu —" shows editable defaults; do not create a profile until the user
+        # changed something relative to them.
+        baseline = st.session_state.setdefault(
+            _NEW_PROFILE_BASELINE_PREFIX + session_scope, payload_fingerprint(payload)
+        )
+        if baseline == payload_fingerprint(payload):
+            return
+    netznutzung = location.get("netznutzung") or {}
+    if not netznutzung.get("area_id"):
+        # Data model 5: no implicit "no grid fee" — the form shows a warning until chosen.
+        return
+    from house_config.own_grid_fee import OWN_AREA, OWN_BASE_KEY
+
+    if netznutzung.get("area_id") == OWN_AREA and netznutzung.get(OWN_BASE_KEY) is None:
+        # Own work price missing: the form shows an error until the user enters one.
+        return
+
+    def _save() -> None:
+        saved_id = _perform_house_profile_save(
+            is_new=is_new,
+            stable_profile_id=stable_profile_id,
+            label=label,
+            profile_ids=profile_ids,
+            annual_kwh=annual_kwh,
+            absent_mode=absent_mode,
+            location=location,
+            resolved=resolved,
+            existing=existing,
+            session_scope=session_scope,
+            heating=heating,
+            from_auto=True,
+        )
+        require_saved(saved_id)
+
+    state_key = f"house_profile::{session_scope}::{profile_id}"
+    success_caption = "Gespeichert"
+    if not is_new and not persisted_state_known(state_key):
+        if not _first_render_write_pending(payload, profile_id):
+            seed_persisted(state_key, payload)
+            return
+        success_caption = "Gespeichert – Datei auf das aktuelle Format gebracht"
+    # The Profil dropdown lists labels from disk: rerun only when the label changed
+    # (every other auto-save already rendered the new values in this run).
+    label_changed = _label_changed(label, existing)
+    wrote = auto_persist(
+        state_key=state_key,
+        payload=payload,
+        save=_save,
+        ready=ready,
+        success_caption=success_caption,
+        rerun_follows=label_changed,
+    )
+    if wrote and label_changed:
+        st.rerun()
+
+
+def _house_profile_payload(
+    *,
+    profile_id: str,
+    label: str,
+    annual_kwh: float,
+    absent_mode: bool,
+    location: dict,
+    resolved: list[dict],
+    hist: dict,
+    heating: dict,
+    existing: dict,
+) -> dict:
+    """The house profile as the auto-save writes it."""
+    return {
         "id": profile_id,
         "label": label.strip() or profile_id,
         "annual_kwh": float(annual_kwh),
@@ -374,46 +466,21 @@ def _render_house_profile_save(
         **_vat_payload(existing),
     }
 
-    if is_new:
-        # "— neu —" shows editable defaults; do not create a profile until the user
-        # changed something relative to them.
-        baseline = st.session_state.setdefault(
-            _NEW_PROFILE_BASELINE_PREFIX + session_scope, payload_fingerprint(payload)
-        )
-        if baseline == payload_fingerprint(payload):
-            return
-    if not (location.get("netznutzung") or {}).get("area_id"):
-        # Data model 5: no implicit "no grid fee" — the form shows a warning until chosen.
-        return
 
-    def _save() -> None:
-        saved_id = _perform_house_profile_save(
-            is_new=is_new,
-            stable_profile_id=stable_profile_id,
-            label=label,
-            profile_ids=profile_ids,
-            annual_kwh=annual_kwh,
-            absent_mode=absent_mode,
-            location=location,
-            resolved=resolved,
-            existing=existing,
-            session_scope=session_scope,
-            heating=heating,
-            from_auto=True,
-        )
-        require_saved(saved_id)
+def _first_render_write_pending(payload: dict, profile_id: str) -> bool:
+    """Whether the file on disk differs from the normalised form of ``payload``.
 
-    state_key = f"house_profile::{session_scope}::{profile_id}"
-    success_caption = "Gespeichert"
-    if not is_new and not persisted_state_known(state_key):
-        # First render of this profile in the session: opening the page must not
-        # rewrite the file. Only a file that does not yet hold the normalised form
-        # is written, and that write is named. A dry run that fails leaves the
-        # error to the save below (same message, same place).
-        from house_config.own_grid_fee import stored_own_grid_fee
+    First render of this profile in the session: opening the page must not
+    rewrite the file. Only a file that does not yet hold the normalised form
+    is written, and that write is named. A dry run that fails leaves the
+    error to the save below (same message, same place).
+    """
+    from house_config.own_grid_fee import stored_own_grid_fee
+    from ui.house_config_io import house_profile_write_pending
 
-        try:
-            pending = house_profile_write_pending(
+    try:
+        return bool(
+            house_profile_write_pending(
                 {
                     **payload,
                     "netznutzung": stored_own_grid_fee(
@@ -421,25 +488,9 @@ def _render_house_profile_save(
                     ),
                 }
             )
-        except ValueError:
-            pending = True
-        if not pending:
-            seed_persisted(state_key, payload)
-            return
-        success_caption = "Gespeichert – Datei auf das aktuelle Format gebracht"
-    # The Profil dropdown lists labels from disk: rerun only when the label changed
-    # (every other auto-save already rendered the new values in this run).
-    label_changed = _label_changed(label, existing)
-    wrote = auto_persist(
-        state_key=state_key,
-        payload=payload,
-        save=_save,
-        ready=ready,
-        success_caption=success_caption,
-        rerun_follows=label_changed,
-    )
-    if wrote and label_changed:
-        st.rerun()
+        )
+    except ValueError:
+        return True
 
 
 def _label_changed(label: str, existing: dict) -> bool:

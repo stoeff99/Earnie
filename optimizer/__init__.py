@@ -51,6 +51,7 @@ from .battery import (
     MODE_ZWANGS_LADEN,
     apply_soc_change as _apply_soc_change,
     battery_plan_kw_from_control,
+    import_cap_discharge_cap_kw,
     steuerbefehl_for_mode,
 )
 from .milp import milp_optimizer
@@ -76,6 +77,7 @@ from .targets import (
     consumer_column_name as _consumer_column_name,
     consumer_pv_follow_column_name as _consumer_pv_follow_column_name,
     consumer_immediate_charge_column_name as _consumer_immediate_charge_column_name,
+    is_measured_thermal_target,
     resolve_applied_daily_targets,
     resolve_baseload_kwh,
     resolve_horizon_consumer_targets_kwh,
@@ -99,6 +101,7 @@ __all__ = [
     "MODE_ZWANGS_ENTLADEN",
     "MODE_ZWANGS_LADEN",
     "battery_plan_kw_from_control",
+    "import_cap_discharge_cap_kw",
     "build_applied_targets_detail",
     "build_baseline_targets_detail",
     "build_energy_comparison_detail",
@@ -254,7 +257,9 @@ def get_consumer_remaining_kwh(
         cid = consumer["id"]
         daily_target = float(daily_targets.get(cid, consumer["daily_target_kwh"]))
         ctx = (contexts or {}).get(cid)
-        if uses_loxone_debt_counter(consumer):
+        if uses_loxone_debt_counter(consumer) or is_measured_thermal_target(
+            consumer, optimization_matrix
+        ):
             already = 0.0
         elif is_charging_session_context(consumer, ctx):
             booked = session_delivered_kwh(sessions, cid)

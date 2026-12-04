@@ -3,7 +3,7 @@
 **Version:** 0.5 (P2 private + intake)  
 **Status:** R-Rec + R0 (reduced) + P1 + **P2** done in Version 2.7; L3 and P3 follow in Version 2.8  
 **Epic short name:** **Regression** (phases **R0**, **R-Rec**, **P1**–**P3**, **L3**)  
-**Related:** [Release Checklist](release-checklist.md), [House simulator](../dev/house-sim.md), Shadow Mode (private repo Earnie-Projekt, `Betrieb/Shadow-Mode-Spec.md`), `tests/fixtures/prod_dumps/README.md`, `.cursor/rules/test-health.mdc`, `optimizer/cbc_solver.py`
+**Related:** [Release Checklist](release-checklist.md), [House simulator](../dev/house-sim.md), Shadow Mode (private maintainer notes), `tests/fixtures/prod_dumps/README.md`, `.cursor/rules/test-health.mdc`, `optimizer/cbc_solver.py`
 
 ## 1. Goal
 
@@ -46,7 +46,7 @@ A bugfix can be guarded in two ways. Keep both; do not collapse them.
 | Kind | Where | When to use |
 |---|---|---|
 | **A — Pytest regression** | Public `tests/test_*_regression.py` (or a focused module) | Small, scrubbed / synthetic inputs; runs every commit. Prefer for logic bugs that do not need full customer matrices, and for bugs that are **not visible in the compared metrics** (below). |
-| **B — Golden case** | Public `tests/regression/cases/` (`REG-O-` / `REG-S-`) or private `Earnie-regression-private` (`REG-<issue>-<slug>`) | Behaviour lock across releases; customer data → **private only**. Runs before release (`run_regression`), not per commit. |
+| **B — Golden case** | Public `tests/regression/cases/` (`REG-O-` / `REG-S-`) or private `Earnie-regression-private` (`REG-<issue>-<slug>`, own plant `REG-O-<slug>`) | Behaviour lock across releases; customer data → **private only**. Runs before release (`run_regression`), not per commit. |
 
 **A golden only guards what §7 compares:** hard invariants (SoC limits, energy balance, EV deadline, export limit, unavailable functions) and metrics (total cost, grid import / export, self-sufficiency, battery cycles, per-consumer energy). A bug that only shows up elsewhere (heat-store temperature curve, UI value, live write) passes a golden unchanged — use **A** for it.
 
@@ -58,7 +58,7 @@ The step-by-step agent workflow (triage, intake, baseline, fix, lock, full run, 
 
 | What | Where | Content |
 |---|---|---|
-| Runner, case schema, marker | Public `Energy-Optimizer` | `scripts/run_regression.py`, `tests/regression/` |
+| Runner, case schema, marker | Public `Earnie` | `scripts/run_regression.py`, `tests/regression/` |
 | Public cases | Public, `tests/regression/cases/` | HouseSim output, own data |
 | Private cases | Private repo `Earnie-regression-private`, sibling checkout | raw or scrubbed customer data |
 
@@ -68,7 +68,7 @@ The runner reads **two roots**: `tests/regression/cases/` and `$EARNIE_REGRESSIO
 
 **Hard rules**
 
-- Raw customer data never enters `Energy-Optimizer`, not even temporarily on a branch (the public history was scrubbed once already).
+- Raw customer data never enters `Earnie`, not even temporarily on a branch (the public history was scrubbed once already).
 - CI artifacts / logs of a run that included private cases must not be published; the report only contains aggregated numbers and case IDs.
 
 ## 5. Case format
@@ -85,13 +85,31 @@ The runner reads **two roots**: `tests/regression/cases/` and `$EARNIE_REGRESSIO
 ```yaml
 id: REG-142-eauto-deadline        # see §6
 title: E-car not full at deadline
-level: L1                          # L1 | L2
+level: L1                          # L1 | L2 | L1-invariants
 source: customer                   # synthetic | own | customer
 anonymized: false
 issue: JochenTCC/Earnie#142        # optional, public issue reference
 app_version: 2.6.0                 # version the inputs were recorded with
 window: {start: "2026-06-26T18:00", end: "2026-06-27T10:00"}   # L2 / L1 context
 ```
+
+**L2 inputs** (`inputs:` with `kind: backtesting_fixtures`, `tests/regression/l2_case_inputs.py`; any other key fails loud):
+
+| Key | Effect |
+|---|---|
+| `scenario_id` | Fixture scenario to run (default `fixture_5kwh_fixed`) |
+| `initial_soc` | Start SoC of the window |
+| `scenario_settings` | Patched into that scenario's settings: keys it already has, plus `house_profile_id`, `import_cap_kw`, `import_cap_margin_kw`. Unknown keys fail loud |
+| `house_profile_patch` | Deep-merged into the scenario's house profile (needs a `house_profile_id`) |
+| `heating_system_patch` | `{<heating system id>: patch}`, deep-merged into that entry of the fixture `components.json` (e.g. a `heat_storage`); unknown IDs fail loud |
+| `import_tariff` | Inline import tariff spec |
+| `grid_fee_base_cent_kwh` | Flat grid area for the case (`netznutzung`) |
+| `grid_capacity_charges` | Capacity charges of that flat grid area (needs `grid_fee_base_cent_kwh`) |
+| `force_negative_price` | One negative price hour in the middle of the window |
+
+Scenario and profile patches are written as copies of the fixture files into the run's temp folder, so the normal scenario resolution validates them. The fixture's `cons_data.csv` covers 2026-01-11 to 2026-01-18 (synthetic winter week) and 2026-06-23 to 2026-06-29; a window outside them fails with `MissingConsumptionDataError`. A case with a house profile also needs the profile site's climate under `tests/fixtures/backtesting/open_meteo/` (record once with `EARNIE_REGRESSION_RECORD_CLIMATE=1`, §8); a profile with a horizon (SUSI P3a) reads the unshaded payloads with DNI (`…_hzraw.json`), recorded the same way.
+
+**Extra L2 metrics:** every L2 run reports `peak_import_kw` (highest 15-minute import) and `capacity_charge_eur` (gross, 0 without a capacity charge). `extra_metrics: {consumer_kwh: [<id>, …]}` in `case.yaml` adds `consumer_kwh_<id>` from the result column `<id>_kw` (missing column → error). `consumer_price_ct: [<id>, …]` adds `consumer_price_ct_<id>`, the import price `k_act` weighted by the consumer's energy per slot (ct/kWh; shows when it runs; no energy in the window → error). A run with an import cap also reports `import_cap_slots_over_without_cause`: booked slots more than 0.02 kW over their limit although the plan names no cause (the control did not follow the plan). The compare reads only the metrics a golden lists, so new metrics leave older goldens valid.
 
 `expected.json` holds the result tiers of §7 plus the engine fingerprint used for the golden (Earnie version, CBC/solver version), and optionally:
 
@@ -103,7 +121,8 @@ Existing `tests/fixtures/prod_dumps/<id>/` cases are migrated into this format i
 ## 6. Case IDs and issue references
 
 - Schema: `REG-<issue-number>-<slug>` for issue-driven cases, `REG-S-<slug>` for synthetic ones, `REG-O-<slug>` for own data.
-- **Issue number is mandatory** for private customer cases: `--intake` rejects IDs that do not match `REG-<number>-<slug>`. A report without an issue (mail, Streamlit Kontakt) first gets a public issue from the maintainer — symptom + version only.
+- **Issue number is mandatory** for private customer cases: `--intake` rejects IDs that match neither `REG-<number>-<slug>` nor `REG-O-<slug>`. A report without an issue (mail, Streamlit Kontakt) first gets a public issue from the maintainer — symptom + version only.
+- **Own plant without an issue** (decided 2026-11-23): a replay of the maintainer's own dump is taken in with `--intake … --id REG-O-<slug> --private`; `case.yaml` then says `source: own`. Customer data never gets `REG-O-`.
 - A **public issue** only says: *"Reproduced in private case REG-142"*. No customer name, no addresses, no load profiles, no data.
 - **Public issue / public Earnie tree:** case IDs and scrubbed pytest fixtures only.
 - **Private repo:** raw customer recorder data with `source: customer`, `anonymized: false`.
@@ -146,11 +165,12 @@ python -m scripts.run_regression --intake <debug_dump.zip> --id REG-142-eauto-de
 - `--compare-at <ref>` (with `--case`, L1 / L2 only) checks `<ref>` out into a temporary git worktree (`$EARNIE_COMPARE_WORKTREE_ROOT`, default `..\earnie-compare-wt` next to the repo — short on purpose for Windows MAX_PATH, never directly under a drive root; `--worktree-root` overrides, `--keep-worktree` keeps it) and runs each case there and on the working tree, each in its own process (`tests/regression/trace.py`; Earnie code from that tree, offline fixture config — no `earnie_env` needed; `pv_kw` is added for trees that predate it; the PV-shape guard is recorded, not raised). Output per case in `backtesting_logs/regression/compare/<case>__<sha8>/`: `summary.md` (metrics base / head / Δ, input fingerprint diff, time axis, per-series slots differing and max Δ), `base_slots.csv`, `head_slots.csv`, `diff.csv` and `plot.html` (Plotly overlay, L2 only). Triage workflow: skill `regression-triage` (`.cursor/skills/regression-triage/SKILL.md`).
 - Output: console table + `regression_report.md` (Δ per case, tier-3/4 summary, public + private SHA, skipped private-root note, engine fingerprint). Per case: baseline SHA → HEAD with the commit count (total and in code paths); for a red case also the `git bisect start` / `git bisect run` commands for that single case.
 - **Climate input is frozen** (`tests/regression/climate_fixture.py`): Open-Meteo irradiance/temperature come only from committed archive responses — L2 from `tests/fixtures/backtesting/open_meteo/`, L1 from `tests/regression/fixtures/open_meteo/` (the replayed MILP's thermal flex context models heat-pump / pool consumers from a calendar-year climate bundle at the config snapshot's lat/lon; the recorded cycle does not carry it). `EARNIE_OPEN_METEO_CACHE_PATH` is ignored inside the block, with the wall clock frozen at `CLIMATE_FIXTURE_NOW` because cache keys contain the last archive day / last full archive year. A missing key raises `ClimateFixtureMissingError` — no network, no `data/cache/open_meteo`. Re-record only deliberately (needs network): `EARNIE_REGRESSION_RECORD_CLIMATE=1 python -m scripts.run_regression --workers 1`, then bump `CLIMATE_FIXTURE_NOW` to the recording date if the keys changed. `assert_pv_day_shape` (`tests/regression/pv_shape.py`) fails an L2 run whose PV is non-zero at night or constant. The input fingerprint digests the climate files: L2 every file under the fixture root, L1 the files the replay actually read (`inputs.files["open_meteo/<file>"]`), so changed climate shows up as an input change, not as a code behaviour change.
+- **Private L1 climate:** `climate: case` in an L1 `case.yaml` reads the frozen climate only from the case's own `climate/open_meteo/` (record once with `EARNIE_REGRESSION_RECORD_CLIMATE=1`; the folder is created then). Own and customer cases use it so the site's coordinates stay in the private repo; without the key (`shared`) the case reads `tests/regression/fixtures/open_meteo/` as before.
 - Default roots: `tests/regression/cases/` plus `$EARNIE_REGRESSION_PRIVATE_DIR` (or sibling `..\Earnie-regression-private\cases`). Missing private root → reported as skipped (`private-root-missing`), not silent.
 
 ## 9. Intake and anonymization
 
-**Intake (P2)** — `--intake` turns a unified debug-dump ZIP (schema v3, see `scripts/replay_debug_dump.py`) into a private L1 case folder (`source: customer`), assigns the ID and writes `case.yaml` + case-local `recorder/`. Requires `--private` and an explicit cycle selector (`--seed-anchor` or `--cycle-index`). Does not scrub. Does not write `expected.json` (follow with `--update-golden`). Dump without `recorder/` **fails loud** (no synthetic fallback).
+**Intake (P2)** — `--intake` turns a unified debug-dump ZIP (schema v3, see `scripts/replay_debug_dump.py`) into a private L1 case folder (`source: customer`, or `own` for `REG-O-<slug>`), assigns the ID and writes `case.yaml` + case-local `recorder/`. Requires `--private` and an explicit cycle selector (`--seed-anchor` or `--cycle-index`). Does not scrub. Does not write `expected.json` (follow with `--update-golden`). Dump without `recorder/` **fails loud** (no synthetic fallback).
 
 **Scrub (P3)** — only needed when a customer case should become public (e.g. as a minimal repro). Whitelist-based: unknown fields are dropped, not copied.
 
@@ -265,7 +285,7 @@ Frozen inputs remove time and price as sources of deviation. What remains is the
 
 Per run: stage reached, runtime, objective value, cost (€), plan hash, number of slots differing from the reference (strict without limit). Cases: full 96-slot problems with several consumers and battery (recorder windows or backtesting engine with HouseSim fixtures; **not** the hourly prod-dump scenarios).
 
-**Expected decision:** if strict without limit finishes in acceptable time, goldens use that deterministic mode and tolerances can be tight; otherwise a small `gapRel` with no wall-clock limit as a dedicated regression solver mode, plus a production-path sample so the real path is still exercised. Per-metric tolerances in `expected.json` are derived from the measured spread, not guessed (the ±0.5 % default of §7 is a placeholder until then).
+**Expected decision:** if strict without limit finishes in acceptable time, goldens use that deterministic mode and tolerances can be tight; otherwise a small `gapRel` with no wall-clock limit as a dedicated regression solver mode, plus a production-path sample so the real path is still exercised. Per-metric tolerances in `expected.json` are derived from the measured spread, not guessed (the §7 default of ±0.05 % comes from the R0 reduced study below).
 
 ### R0 reduced study result (2026-10-14)
 

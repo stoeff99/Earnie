@@ -135,7 +135,7 @@ def normalize_pv_system(raw: dict, index: int) -> dict:
     pv_id = str(raw.get("id", "")).strip()
     if not pv_id:
         raise ValueError(f"pv_systems[{index}]: id fehlt.")
-    label = str(raw.get("label", pv_id)).strip() or pv_id
+    label = str(raw.get("label") or pv_id).strip() or pv_id
     kwp = float(raw["kwp"])
     if kwp <= 0.0:
         raise ValueError(f"pv_systems[{index}] ('{pv_id}'): kwp muss > 0 sein.")
@@ -157,7 +157,7 @@ def normalize_pv_system(raw: dict, index: int) -> dict:
         "pv_azimuth": float(raw.get("pv_azimuth", raw.get("azimuth", 0.0))),
         "inverter_id": inverter_id,
         "ehal_bindings": {
-            str(k): str(v).strip()
+            str(k): "" if v is None else str(v).strip()
             for k, v in ehal_bindings.items()
             if str(k or "").strip()
         },
@@ -230,6 +230,8 @@ def planning_battery_entry(bat: dict) -> dict:
     }
     if bat.get("regulates_on") is not None:
         entry["regulates_on"] = bat["regulates_on"]
+    if "idle_drain_kw" in bat:
+        entry["idle_drain_kw"] = float(bat["idle_drain_kw"])
     inv_id = str(bat.get("inverter_id") or "").strip()
     if inv_id:
         entry["inverter_id"] = inv_id
@@ -292,6 +294,9 @@ def battery_params_from_planning(entry: dict) -> dict:
         "buffer_soc": float(entry.get("battery_buffer_soc", 0.0) or 0.0),
         "ehal_bindings": dict(entry.get("ehal_bindings") or {}),
     }
+    if "idle_drain_kw" in entry:
+        # DC self-drain (Reserve P4): optimizer.battery.idle_drain_kw.
+        out["idle_drain_kw"] = float(entry["idle_drain_kw"])
     if entry.get("battery_wear") is not None:
         # MILP wear per battery (optimizer.milp._wear_cent_per_kwh_by_ess).
         out["battery_wear"] = dict(entry["battery_wear"])

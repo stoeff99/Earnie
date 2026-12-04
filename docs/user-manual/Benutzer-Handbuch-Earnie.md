@@ -3,7 +3,7 @@
 Dieses Handbuch beschreibt Earnie aus Sicht der Anwendung: vom ersten Start über die Was-wäre-wenn-Analyse bis zum Live-Betrieb.
 
 - Technische Details (Container, Config-Schema, Entwicklung): [Anwender-Dokumentation](../README.md) und [README](../../README.md)
-- Kurzformen wie EHAL, SE oder SoC: [Abkürzungen](../referenz/abbreviations.md)
+- Kurzformen wie EHAL, SE oder SoC: [Abkürzungen](../referenz/abbreviations.md) (auf Englisch)
 
 ---
 
@@ -17,7 +17,7 @@ Am meisten bringt Earnie bei **dynamischen Spot-Tarifen** (z. B. aWATTar), deren
 
 - aktuelle Strompreise (und eine Prognose, falls die Börse noch keine Preise veröffentlicht hat),
 - die PV-Ertragsprognose aus dem Wetter am Standort,
-- Ggf. Heizbedarf für Haus oder Pool in Abhängigkeit von der aktuellen Wettervorhersage am Standort,
+- ggf. Heizbedarf für Haus oder Pool in Abhängigkeit von der aktuellen Wettervorhersage am Standort,
 - Ladezustand und Grenzen des Batteriespeichers,
 - steuerbare Verbraucher wie E-Auto, Wärmepumpe, Pool und Haushaltsgeräte.
 
@@ -90,7 +90,7 @@ Die typischen Wege im Überblick:
 3. Oberfläche im Browser öffnen (im Produktivbetrieb meist Port **8501**, siehe [Streamlit-Ports](../dev/streamlit-ports.md)).
 4. Für den späteren Live-Betrieb: auf der Seite **Smarthome-Backend** das Backend wählen und den Zugang hinterlegen ([Smarthome-Backend wählen](../einrichtung/smarthome-backend-wahl.md)). Danach mit dem Hauskonfigurator weitermachen.
 
-Details: [Container](../einrichtung/container.md) · [VMware](../einrichtung/vmware-vctl.md) `vctl` [(Windows-PC)](../einrichtung/vmware-vctl.md) · [Betrieb](../einrichtung/betrieb.md) · [Greenfield](../einrichtung/greenfield-dev-stack.md)
+Details: [Container](../einrichtung/container.md) · [VMware `vctl` (Windows-PC)](../einrichtung/vmware-vctl.md) · [Betrieb](../einrichtung/betrieb.md)
 
 Nach dem ersten Start öffnet Earnie die Seite **Smarthome-Backend** (unter **Daemon Control**). Dort wird das Backend gewählt und verbunden; **Optimierer-Dienst** und **EHAL-Com** sind erst danach freigeschaltet. Weitere Seiten wie Monitor oder Szenario-Explorer erscheinen, sobald die Einrichtung weit genug ist.
 
@@ -111,7 +111,7 @@ Empfohlene Reihenfolge:
 3. **Live-Szenario zuweisen:** festlegen, welche Bausteine als Basis gelten.
 4. **Szenario-Explorer:** Verbrauch erzeugen, Rechnung starten, Ergebnisse auswerten.
 
-> **Hinweis:** Ein eigenes Szenario ohne PV und Batterie ist nicht nötig. Diese Referenz berechnet Earnie automatisch (Zeile **Historisch** im Szenario-Explorer).
+> **Hinweis:** Ein eigenes Szenario ohne PV und Batterie ist nicht nötig. Diese Referenz rechnet der Szenario-Explorer mit, solange unter **Referenzen berechnen** das Kreuz **Historisch** gesetzt ist (Standard).
 
 
 
@@ -129,13 +129,17 @@ Die Sidebar zeigt, welche Schritte der Ersteinrichtung noch fehlen.
 
 #### Hausprofil anlegen
 
-Ein **Hausprofil** beschreibt den Standort und wer bzw. was im Haus Strom verbraucht:
+Ein **Hausprofil** beschreibt den Standort und wer bzw. was im Haus Strom verbraucht. Unter Profilauswahl und **Bezeichnung** ist die Seite in **aufklappbare Gruppen** geteilt. Pflichtgruppen sind mit **Pflicht** markiert und beim Öffnen aufgeklappt; die übrigen zeigen ihren Stand im Titel, z. B. „Heizung — an“. Werte in zugeklappten Gruppen bleiben erhalten.
 
-- **Standort:** Breite, Länge und Land. Daraus leitet Earnie die Zeitzone ab, die für Sonnenzeiten und PV-Prognose wichtig ist.
-- **Gebäude / Wärmebedarf:** Schalter **„Heizung betrachten“**. Aus (Standard) bleibt die Heizung in der Grundlast und es ist nichts weiter einzugeben. An: Wohnfläche, Gebäudeklasse bzw. HWB, Bauweise, Personen, Solltemperatur, Heizgrenze und Absenkung bei Abwesenheit des Hauses; danach unter **Verbraucher** die Haus-Wärme anlegen. Ausschalten löscht keine Werte. Details: [Gebäude / Wärmebedarf](../konfiguration/flexible-verbraucher.md#gebäude--wärmebedarf-hausprofil).
-- **Verbraucher im Profil:** z. B. Haus-Wärme, E-Auto, Pool oder generische Geräte.
-- **Grundlast:** typischer Haushaltsverbrauch über den Tag (Vorschau im Konfigurator prüfen).
-- **Abwesend / Urlaub:** Schalter für den Abwesenheitsmodus im Live-Betrieb; je Verbraucher optional **„Inaktiv wenn abwesend“**. Der Modus wirkt, sobald der Earnie-Schalter **oder** das Abwesenheitssignal am aktiven Smarthome-Backend eingeschaltet ist (EHAL-Feld `sens_absent_mode`, Zuordnung in der **Signalliste**; Loxone-Namenskatalog: `Earnie_Abwesend`). Details: [Flexible Verbraucher – Abwesenheitsmodus](../konfiguration/flexible-verbraucher.md#abwesenheitsmodus-live).
+- **Verbrauch & Haushalt** (Pflicht): Jahresverbrauch und Personen im Haushalt, darunter der Vergleich mit dem Richtwert für Haushaltsstrom.
+- **Standort** (Pflicht): Breite, Länge, Land und Region (Feiertage). Aus dem Land leitet Earnie die Zeitzone ab, die für Sonnenzeiten und PV-Prognose wichtig ist.
+- **Netzanschluss & Netzentgelt** (Pflicht): Netzbereich oder eigener Arbeitspreis; ohne Netzbereich wird das Profil nicht gespeichert. Im Kasten **„Anlagenweit – gilt für alle Profile“** stehen die Einspeisebegrenzung und die Angaben zum Netz-Zähler (Live).
+- **Sonne & Horizont:** Horizont (Berge, Nachbarhäuser, Bäume) und Vorschlagswerte für Neigung und Azimut neuer PV-Felder und des Solarkollektors.
+- **Heizung:** Schalter **„Heizung betrachten“**. Aus (Standard) bleibt die Heizung in der Grundlast und es ist nichts weiter einzugeben. An: Gebäude (Wohnfläche, Gebäudeklasse bzw. HWB, Bauweise), Regelung (Solltemperatur, Heizband, Heizgrenze, Absenkung bei Abwesenheit), Wärmegewinne und unter **Experte** der Verlustkoeffizient H; danach unter **Verbraucher** die Haus-Wärme anlegen. Ausschalten löscht keine Werte. Details: [Gebäude / Wärmebedarf](../konfiguration/flexible-verbraucher.md#gebäude--wärmebedarf-hausprofil).
+- **Kühlung:** Klimaanlage im Hausmodell, siehe [Kühlung](../konfiguration/flexible-verbraucher.md#kuehlung).
+- **Verbraucher:** z. B. Haus-Wärme, E-Auto, Pool oder generische Geräte. Direkt darunter die **Grundlast**: typischer Haushaltsverbrauch, der nach Abzug der Verbraucher bleibt.
+- **Abwesenheit:** Schalter **„Abwesend / Urlaub“** für den Abwesenheitsmodus im Live-Betrieb; je Verbraucher optional **„Inaktiv wenn abwesend“** (im Verbraucher unter **Betrieb**). Der Modus wirkt, sobald der Earnie-Schalter **oder** das Abwesenheitssignal am aktiven Smarthome-Backend eingeschaltet ist (EHAL-Feld `sens_absent_mode`, Zuordnung in der **Signalliste**; Loxone-Namenskatalog: `Earnie_Abwesend`). Details: [Flexible Verbraucher – Abwesenheitsmodus](../konfiguration/flexible-verbraucher.md#abwesenheitsmodus-live).
+- **Historische Messdaten (CSV):** optionale Messdaten, siehe unten.
 
 Zuerst das Profil anlegen, danach die Geräte ergänzen. Ohne Standort und ein sinnvolles Profil sind Jahresvergleiche wenig aussagekräftig.
 
@@ -143,7 +147,7 @@ Ein Profil wird mit **Entfernen** rechts neben der Profilauswahl gelöscht. Das 
 
 Je mehr Spielraum Earnie beim Verschieben der Verbraucher bekommt, desto größer ist das Einsparpotenzial.
 
-**Historische Leistungsprofile (optional):** Unter **Historische Jahres-Leistungsprofile [kW] (CSV)** lassen sich gemessene Verläufe hinterlegen – das Lastprofil (direkt oder als **Bilanz** aus PV, Batterie und Netz), optional ein PV-Erzeugungsprofil und Profile einzelner Verbraucher. Damit werden Ist und Modell vergleichbar, und die Rechnungen im Szenario-Explorer werden realistischer.
+**Historische Leistungsprofile (optional):** In der Gruppe **Historische Messdaten (CSV)** lassen sich gemessene Verläufe hinterlegen – das Lastprofil (direkt oder als **Bilanz** aus PV, Batterie und Netz), optional ein PV-Erzeugungsprofil und Profile einzelner Verbraucher. Damit werden Ist und Modell vergleichbar, und die Rechnungen im Szenario-Explorer werden realistischer.
 
 - Pro Verbraucher legt die Checkbox **„Von Basis-Last abziehen“** fest, ob die CSV-Last die berechnete Last ersetzt und von der Basislast abgezogen wird.
 - Wie Earnie die Profile je Verbrauchstyp behandelt, beschreibt [Historische Leistungsprofil-CSV](../konfiguration/verbrauchs-csv.md).
@@ -154,9 +158,9 @@ Je mehr Spielraum Earnie beim Verschieben der Verbraucher bekommt, desto größe
 
 Die Heizung des Hauses (Wärmepumpe oder andere Wärmequelle), nur wählbar bei eingeschaltetem **„Heizung betrachten“**:
 
-- **Gebäudedaten** stehen nicht hier, sondern im Abschnitt **Gebäude / Wärmebedarf** des Hausprofils. Ein Energieausweis des Gebäudes hilft dabei.
+- **Gebäudedaten** stehen nicht hier, sondern in der Gruppe **Heizung** des Hausprofils. Ein Energieausweis des Gebäudes hilft dabei.
 - **Heizsystem:** Wärmequelle, Heizleistung (kW, thermisch), Wärmespeicher und Heizstab; bei Wärmepumpe und Stromheizung zusätzlich die Mindestlaufzeit. Dazu der Solarthermie-Kollektor.
-- **Temperaturabsenkung wenn abwesend** (im Abschnitt Gebäude / Wärmebedarf): Bei wirksamem Abwesenheitsmodus und eingeschaltetem „Absenken wenn abwesend“ gilt im Live-Betrieb Solltemperatur minus Absenkung. Den Warmwasserbedarf rechnet Earnie dann mit 0 Personen.
+- **Temperaturabsenkung wenn abwesend** (in der Gruppe Heizung, Regelung): Bei wirksamem Abwesenheitsmodus und eingeschaltetem „Absenken wenn abwesend“ gilt im Live-Betrieb Solltemperatur minus Absenkung. Den Warmwasserbedarf rechnet Earnie dann mit 0 Personen.
 - **Wärmebedarf:** Earnie schätzt ihn aus Wetterdaten und den thermischen Parametern und plant den Strombedarf zeitlich ein.
 - **Live-Betrieb:** Die Anbindung erfolgt später über die **Signalliste** (Leistung, Freigabe, ggf. Temperaturen).
 
@@ -168,7 +172,7 @@ E-Auto und Wallbox als planbarer Verbraucher:
 
 - **Fahrzeug:** Akkukapazität, Wirkungsgrad sowie Phasen, Mindest- und Höchst-Ladestrom des Autos.
 - **Wallbox:** feste Zuordnung zu einer Wallbox aus dem Bereich **Wallboxen** (Spannung, Phasen, Ladestrom der Wallbox). Geladen wird im gemeinsamen Bereich von Auto und Wallbox; die Ladeleistung in kW steht unter der Auswahl. **Neue Wallbox für dieses E-Auto anlegen** erzeugt eine Wallbox mit den Grenzen des Autos und 230 V. Mit **Wallbox-Zuordnung: Dynamisch** darf das Auto an mehreren Wallboxen laden, und mehrere Autos können sich Wallboxen teilen; Earnie erkennt, wo es steckt. Im Szenario-Explorer gilt dafür „wer zuerst kommt, lädt zuerst“ ([Dynamische Zuordnung](../konfiguration/flexible-verbraucher.md#dynamische-zuordnung-mehrere-autos-mehrere-wallboxen)).
-- **Zeitfenster:** ab wann das Auto da ist und bis wann es geladen sein soll, getrennt für Werktage und Wochenende.
+- **Ladeplan Werktag / Ladeplan Wochenende:** ab wann das Auto da ist, bis wann es geladen sein soll und mit welchem Rest-SoC es täglich ankommt, getrennt für Werktage und Wochenende. Ist ein Ladeplan ausgeschaltet, steht dort „kein Laden an diesem Tagtyp“: Earnie plant an diesen Tagen kein tägliches Laden. Mindestens einer der beiden Ladepläne muss eingeschaltet sein.
 - **Ziel-SoC:** gewünschter Ladestand beim Abfahren.
 - **Prognose, wenn nicht angeschlossen:** optionale Lade-Prognose, auch wenn das Auto nicht an der Wallbox hängt (unabhängig vom Abwesenheitsmodus des Hauses).
 
@@ -202,7 +206,7 @@ Waschmaschine, Trockner, Geschirrspüler und ähnliche Geräte sind **generische
 
 Anzugeben sind Leistung und typische Laufzeit. Optional lässt sich später in der **Signalliste** ein Leistungssignal des Verbrauchers aktivieren – für die Ist-Anzeige und zur Kontrolle.
 
-Wechselrichter werden im Tab **Wechselrichter** gepflegt (Typ, AC-Anschluss netzgekoppelt oder Insel, optionale Leistungsgrenzen). **Insel** bedeutet hier: Der Wechselrichter versorgt nur angeschlossene Verbraucher, nicht den AC-Bus des Hauses. Sein AC-Eingang kann trotzdem am Netz hängen – „Insel“ heißt also nicht „netzlos“. Technische Details: [PV & Batterie](../konfiguration/batterie-pv.md).
+Wechselrichter werden im Tab **Wechselrichter** gepflegt (Typ, AC-Anschluss netzgekoppelt oder Insel, optionale Leistungsgrenzen). **Insel** bedeutet hier: Der Wechselrichter versorgt nur angeschlossene Verbraucher, nicht den AC-Bus des Hauses. Sein AC-Eingang kann trotzdem am Netz hängen – „Insel“ heißt also nicht „netzlos“. Ein neuer Wechselrichter („— neu —“) zeigt Vorschlagswerte und wird erst gespeichert, sobald einer der Werte geändert wird; das Öffnen eines vorhandenen Wechselrichters speichert nichts. Der Wirkungsgrad muss größer als 0 sein, bei 0 speichert Earnie nicht und nennt das Feld. Technische Details: [PV & Batterie](../konfiguration/batterie-pv.md).
 
 
 
@@ -218,6 +222,10 @@ Im Komponenten-Katalog unter PV-Felder:
 
 Es können mehrere PV-Felder angelegt werden. Szenarien können sie einzeln auswählen und kombinieren – so lässt sich z. B. eine geplante Erweiterung vorab durchrechnen.
 
+PV ist optional: Das Öffnen des Tabs legt kein PV-Feld an. Ein neues Feld („— neu —“) zeigt Vorschlagswerte und wird erst gespeichert, sobald einer der Werte geändert wird.
+
+Steht der gespeicherte Wechselrichter eines PV-Felds nicht zur Auswahl (gelöscht oder nicht PV-fähig), bleibt die Auswahl **Wechselrichter** leer und Earnie zeigt einen Hinweis. Das PV-Feld wird erst gespeichert, wenn ein Wechselrichter gewählt ist.
+
 Den Standort übernimmt Earnie aus dem Hausprofil. Für die Ertragsprognose nutzt Earnie frei verfügbare, historische Wetterdaten.
 
 #### Batteriespeicher
@@ -229,6 +237,8 @@ Relevante Parameter:
 - **Wirkungsgrad und SoC-Grenzen:** Wirkungsgrad sowie minimaler und maximaler SoC.
 - **Wechselrichter:** der zugeordnete Wechselrichter (Hausbatterie) bzw. der integrierte Wechselrichter einer physischen Powerstation.
 - **Verschleißkosten (optional):** Damit bewertet Earnie viele Ladezyklen wirtschaftlich.
+
+Eine neue Batterie („— neu —“) zeigt Vorschlagswerte und wird erst gespeichert, sobald einer der Werte geändert wird; das Öffnen einer vorhandenen Batterie speichert nichts. Wirkungsgrad und Leistungs-Schwelle müssen größer als 0 sein; bei 0 speichert Earnie nicht und nennt das Feld. Steht der gespeicherte Wechselrichter einer Hausbatterie nicht zur Auswahl (gelöscht oder eingebauter Wechselrichter einer Powerstation), bleibt die Auswahl leer, ein Hinweis bittet um eine Wahl, und bis dahin speichert Earnie die Batterie nicht.
 
 Im Live-Betrieb gibt Earnie über das Smarthome-System die Sollleistung sowie die Lade- und Entladegrenze vor, bei Loxone und Home Assistant zusätzlich den ESS-Modus. Ist bei der Batterie das Signal „Ziel-SoC“ (`set_ess_target_soc`) zugeordnet, sendet Earnie auch den Ziel-SoC: Beim Halten (Entladesperre) ist das der aktuelle Ladestand, beim Zwangsladen oder -entladen der geplante Ladestand am Ende der Viertelstunde, um einen kleinen Puffer weiter in Lade- bzw. Entladerichtung. Der Puffer beträgt 1 % plus ein Viertel der in der Viertelstunde geplanten Ladestandsänderung, bei 5 kW an einem 15-kWh-Speicher also rund 3 %. Er gleicht aus, dass zum Beispiel ein Huawei den Ladestand nur in ganzen Prozent meldet und sonst zu früh aufhört. Die eigentliche Wechselrichter-Logik bleibt in der Hausautomation bzw. im Wechselrichter.
 
@@ -255,35 +265,39 @@ Typische Vergleiche:
 
 **Live-Szenario:** Das Live-Szenario (ID `live`) ist die Basis für den späteren Produktivbetrieb. Alle weiteren Szenarien dienen nur der Analyse im Szenario-Explorer.
 
-**Auswahl und Reihenfolge:** Die Szenarien stehen in einer Liste. Mit ↑/↓ rechts daneben lässt sich die Reihenfolge der weiteren Szenarien ändern (das Live-Szenario bleibt oben). In dieser Reihenfolge erscheinen sie später in Listen und Kostenvergleichen – das dient nur der Übersicht.
+**Übersicht:** Oben steht eine Tabelle mit einer Zeile je Szenario: Position, Bezeichnung, **Aktiv im Explorer**, Hausprofil, Bezugs- und Einspeisetarif und Status (**Live**, **OK** oder **Verweis fehlt**, wenn das Szenario auf einen gelöschten Eintrag verweist).
 
-**Pro Szenario einstellbar:**
+- **Öffnen:** Ein Klick auf die Bezeichnung öffnet das Szenario im Formular darunter; die offene Zeile ist hervorgehoben. Hat das offene Szenario ungespeicherte Änderungen, fragt Earnie vor dem Wechsel nach.
+- **Aktiv im Explorer:** Deaktivierte Varianten überspringt der Szenario-Explorer. Der Haken wirkt sofort, ohne das Szenario zu öffnen; vorhandene Ergebnisse werden dadurch ungültig. Das Live-Szenario ist immer aktiv, weil der Szenario-Explorer alle Varianten mit ihm vergleicht.
+- **Reihenfolge:** Die Positionsauswahl am Zeilenanfang setzt ein Szenario direkt an die gewählte Stelle; das Live-Szenario bleibt auf Position 1. In dieser Reihenfolge erscheinen die Szenarien später in Listen und Kostenvergleichen – das dient nur der Übersicht.
+- **Neues Szenario:** **„…“ duplizieren** legt eine Kopie des offenen Szenarios an, **Neu (leer)** ein Szenario ohne Einstellungen. Beide werden sofort gespeichert und geöffnet.
+- **Entfernen:** **Szenario entfernen …** am Ende des Formulars fragt vor dem Löschen nach. Das Live-Szenario lässt sich nicht entfernen.
 
-- **Aktiv für Szenario-Explorer:** Deaktivierte Varianten überspringt der Szenario-Explorer. Vorhandene Ergebnisse werden dadurch ungültig. Das Live-Szenario ist immer aktiv, weil der Szenario-Explorer alle Varianten mit ihm vergleicht.
+**Formular:** Das offene Szenario ist in aufklappbare Gruppen geteilt: **Bezeichnung**, **Komponenten** (Hausprofil, Batterien, PV-Felder, Heizsystem), **Tarife** und **Bezugsgrenze / Leistungsentgelt** (zugeklappt, der Titel zeigt die Grenze).
 
 Welche Referenzen der Szenario-Explorer rechnet, wird dort für den ganzen Lauf gewählt, nicht je Szenario (siehe [Szenario-Explorer ausführen](#szenario-explorer-ausführen)).
 
 **Tarife:** Bezugs- und Einspeisetarif kommen aus dem Tarifkatalog oder werden als **Eigener Festpreis** mit eigenem Wert in Cent/kWh eingetragen (der Wert gehört dann zum Szenario, nicht zum Katalog).
 
-**Bezugsgrenze:** Optionale Grenze für den Netzbezug je Viertelstunde, gedacht für den Leistungspreis. Leer bedeutet keine Grenze. Sie wirkt nur in Monaten, in denen der Netzbereich einen Leistungspreis hat, im Szenario-Explorer und im Live-Betrieb. Ist im laufenden Monat schon eine höhere Viertelstunde gemessen, plant Earnie bis zu dieser Höhe, weil sie ohnehin bezahlt wird. Ist der Monat noch ohne Messung, etwa direkt nach der Installation, hält der Plan die Grenze selbst. Kann Earnie nicht planen und schaltet in den Automatikbetrieb, gilt die Grenze nicht; das Protokoll und der [Monitor](#monitor) vermerken das. Der Monitor zeigt auch Monatsspitze, Betrag und Viertelstunden, in denen der Plan die Grenze nicht halten kann. Eine enge Grenze kann mehr kosten, als sie spart. Das zeigt ein Vergleich von Varianten mit verschiedenen Grenzen im Szenario-Explorer. Der Plan ist zuverlässig, aber keine Garantie: Earnie regelt nicht innerhalb der Viertelstunde nach, und Last, die die Prognose nicht kennt, kann die gemessene Spitze über die Grenze heben. Start je Netzbereich, Preise und Grenzen des Verfahrens: [Leistungspreis und Bezugsgrenze](../konfiguration/preise.md#leistungspreis-und-bezugsgrenze).
+**Bezugsgrenze:** Optionale Grenze für den Netzbezug je Viertelstunde, gedacht für das leistungsabhängige Netzentgelt. Leer bedeutet keine Grenze. Der Plan zielt auf die Grenze minus eine **Sicherheitsmarge** (vorbelegt 0,5 kW). Sie fängt die üblichen Fehler von Lastprognose und Messung ab. Die Grenze wirkt nur in Monaten, in denen der Netzbereich ein leistungsabhängiges Netzentgelt hat, im Szenario-Explorer und im Live-Betrieb. Ist im laufenden Monat schon eine höhere Viertelstunde gemessen, plant Earnie bis zu dieser Höhe, weil sie ohnehin bezahlt wird. Ist der Monat noch ohne Messung, etwa direkt nach der Installation, hält der Plan die Grenze selbst. Kann Earnie nicht planen und schaltet in den Automatikbetrieb, gilt die Grenze nicht; das Protokoll und der [Monitor](#monitor) vermerken das. Der Monitor zeigt auch Monatsspitze, Betrag und Viertelstunden, in denen der Plan die Grenze nicht halten kann. Eine enge Grenze kann mehr kosten, als sie spart. Das zeigt ein Vergleich von Varianten mit verschiedenen Grenzen im Szenario-Explorer. Der Plan ist zuverlässig, aber keine Garantie: Earnie regelt nicht innerhalb der Viertelstunde nach, und Last, die die Prognose nicht kennt, kann die gemessene Spitze über die Grenze heben. Start je Netzbereich, Preise und Grenzen des Verfahrens: [Leistungsabhängiges Netzentgelt und Bezugsgrenze](../konfiguration/preise.md#leistungsabhängiges-netzentgelt-und-bezugsgrenze).
 
-**Im Live-Betrieb: Beobachten oder Danach planen.** Mit einer Bezugsgrenze legt das Szenario fest, was Earnie im Live-Betrieb damit tut. Vorgeschlagen ist **Beobachten**: Earnie plant und steuert wie ohne Grenze. Jede Viertelstunde rechnet er zusätzlich einen Plan mit Grenze, führt ihn aber nicht aus. Der [Monitor](#monitor) zeigt dann, wo und wie Earnie eingegriffen hätte, die geschätzte Monatsspitze und den Leistungspreis mit Earnie. So lässt sich die Grenze ohne Risiko ansehen, bevor sie steuert. **Danach planen** hält die Grenze ein, wie oben beschrieben. Die Wahl gilt nur für das Live-Szenario; der Szenario-Explorer plant immer mit der Grenze.
+**Im Live-Betrieb: Beobachten oder Danach planen.** Mit einer Bezugsgrenze legt das Szenario fest, was Earnie im Live-Betrieb damit tut. Vorgeschlagen ist **Beobachten**: Earnie plant und steuert wie ohne Grenze. Jede Viertelstunde rechnet er zusätzlich einen Plan mit Grenze, führt ihn aber nicht aus. Der [Monitor](#monitor) zeigt dann, wo und wie Earnie eingegriffen hätte, die geschätzte Monatsspitze und das leistungsabhängige Netzentgelt mit Earnie. So lässt sich die Grenze ohne Risiko ansehen, bevor sie steuert. **Danach planen** hält die Grenze ein, wie oben beschrieben. Die Wahl gilt nur für das Live-Szenario; der Szenario-Explorer plant immer mit der Grenze.
 
 - Unter jedem gewählten Tarif steht eine **Vorschau**: Hinweise und Preiskurven, gerechnet mit Land, Region und Netzbereich des Hausprofils dieses Szenarios. Bitte die Werte auf Richtigkeit prüfen – für Vollständigkeit und Aktualität gibt es keine Garantie.
 - Eigene Tarife (**· Benutzertarif** in den Listen) entstehen auf der Seite [Tarife](#tarife-benutzertarife). **Benutzertarife verwalten** öffnet sie mit dem Hausprofil des Szenarios; ist ein Benutzertarif gewählt, öffnet **Benutzertarif bearbeiten** genau diesen. Beide Knöpfe sind gesperrt, solange das Szenario ungespeicherte Änderungen hat.
 - Land- und Tariftyp-Filter schränken nur die Liste ein. Ein gespeicherter Tarif bleibt gewählt, auch wenn er nicht zum Filter passt.
 - Kurz vor Monatsende warnt der Editor, wenn einem Monatstarif (`monthly_table`) der Preis des nächsten Monats fehlt. Bei Katalogtarifen wird er direkt dort eingetragen; bei einem Benutzertarif führt **Im Tarif-Editor öffnen** auf die Seite Tarife.
 - **Monatliche Fixkosten** (Grundpreis des Lieferanten, feste Beträge des Netzbereichs, optional Messstellen- und sonstige Kosten) fließen als Näherung in die Gesamt- und Monatskosten des Szenario-Explorers ein, nicht in die Live-Optimierung.
-- Der volumetrische **Netznutzung-Arbeitspreis** wird im Hausprofil (Standort) gepflegt. Er fließt in Live-Betrieb und Szenario-Explorer ein und steht in den Fake-Jahresrechnungen getrennt vom Lieferantenanteil.
+- Der volumetrische **Netznutzung-Arbeitspreis** wird im Hausprofil in der Gruppe **Netzanschluss & Netzentgelt** gepflegt (Netzbereich oder eigener Arbeitspreis). Er fließt in Live-Betrieb und Szenario-Explorer ein und steht in den Fake-Jahresrechnungen getrennt vom Lieferantenanteil.
 - Nach jedem Lauf des Szenario-Explorers liegen **Fake-Jahresrechnungen** (Markdown) im Log-Ordner unter `invoices/`: Bezug und Einspeisung mit Ø Tarif- und Ø Ist-Preis, die Katalogparameter stehen am Ende.
 
-Nachrechnen: [Tarife und Preise nachrechnen](../referenz/tarife-quellen.md) · Technik: [Preise und Marktdaten](../konfiguration/preise.md)
+Nachrechnen: [Tarife und Preise nachrechnen](../referenz/tarife-quellen.md) (auf Englisch) · Technik: [Preise und Marktdaten](../konfiguration/preise.md)
 
 ### Tarife (Benutzertarife)
 
 Unter **Konfiguration → Tarife** entstehen eigene Tarife, wenn der eigene Tarif nicht im Katalog steht: fester Preis, Spot-Tarif mit Aufschlag, Monatspreise oder Zeitfenster (zum Beispiel Nacht- oder Wochenendpreise). Die Seite erscheint zusammen mit dem Szenarienkonfigurator.
 
-- **Hausprofil:** Oben wird das Hausprofil gewählt. Land, Region, Zeitzone und Netzbereich kommen von dort und werden nur angezeigt; ändern lassen sie sich im Hauskonfigurator. Vorschau und Prüfungen rechnen mit diesen Werten.
+- **Hausprofil:** Oben wird das Hausprofil gewählt. Land, Region, Zeitzone und Netzbereich kommen von dort und werden nur angezeigt; ändern lassen sie sich im Hauskonfigurator. Vorschau und Prüfungen rechnen mit diesen Werten. Vorgewählt ist das Hausprofil des Live-Szenarios. Fehlt das Live-Szenario oder verweist es auf ein Hausprofil, das es nicht gibt, zeigt die Seite eine Warnung und wählt das erste Hausprofil.
 - **Übersicht und Bearbeiten:** Oben schaltet **Ansicht** zwischen **Übersicht** und **Bearbeiten** um; daneben stehen **Neuer Bezugstarif** und **Neuer Einspeisetarif**, die das Formular in der Ansicht Bearbeiten öffnen. Die Seite startet in der Übersicht. Der Knopf **Benutzertarif bearbeiten** im Szenarienkonfigurator öffnet den Tarif direkt in der Ansicht Bearbeiten.
 - **Tariftabellen:** Die Übersicht hat einen Reiter für Bezug und einen für Einspeisung. Jeder listet die eigenen Tarife (Herkunft **Eigener**), die Tarife des Katalogs `tariffs.json` (**Katalog**) und, sobald geladen, Vorlagen aus der Tarifdatenbank (**Vorlage**). Die Parameter stehen als Spalten (Anbieter, Preisart, Basispreis bzw. Vergütung, Auf- und Abschläge, Grundgebühr, Prüfstatus); **Alle Spalten zeigen** ergänzt weitere. **Preise** rechnet die Preisspalten auf brutto oder netto um. Filter je Reiter: Land (startet mit dem Land des Hausprofils), Preisart, Herkunft, Suche in Bezeichnung und Anbieter, **Nur meine Region**.
 - **Auswählen und handeln:** Zeilen in der Tabelle anhaken, dann eine Aktion wählen. **Öffnen** (genau ein eigener Tarif) öffnet ihn zum Ändern. **Als Vorlage kopieren** (Katalogtarife oder Vorlagen) legt eigene Tarife an: eine einzelne Kopie öffnet sich ungespeichert in der Ansicht Bearbeiten, mehrere Kopien werden sofort gespeichert. **Löschen** gilt nur für eigene Tarife. **Vergleichen** zeigt ein bis fünf Tarife nebeneinander, mit den Parametern als Zeilen (**Nur Unterschiede** blendet gleiche aus) und der Preiskurve eines Tages. Eine Aktion, die nicht zur Auswahl passt, ist ausgegraut; der Mauszeiger darüber nennt den Grund.
@@ -292,7 +306,7 @@ Unter **Konfiguration → Tarife** entstehen eigene Tarife, wenn der eigene Tari
 - **Speichern:** **Tarif speichern** erscheint, sobald der Tarif gültig ist, und schreibt ihn nach `user_tariffs.json`. Im Szenarienkonfigurator steht er danach mit dem Zusatz **· Benutzertarif** zur Auswahl.
 - **Prüfung:** Nach jedem Speichern oder Löschen prüft Earnie alle Tarife und die Szenarien, die sie verwenden, und zeigt Befunde als Fehlermeldung.
 - **Löschen:** In der Übersicht den Tarif auswählen und **Löschen** klicken. Ein ungenutzter Tarif ist sofort entfernt. Wird er in einem Szenario verwendet, nennt Earnie die Szenarien und löscht erst nach **Trotzdem löschen**. Diese Szenarien meldet die Prüfung danach, bis dort ein anderer Tarif gewählt ist.
-- **Teilen mit der Tarifdatenbank:** Benutzertarife lassen sich freiwillig an die kostenlose Edibert-Tarifdatenbank senden, damit andere sie als Vorlage nutzen können. Dafür braucht es eine eigene Zustimmung im Abschnitt **Teilen mit der Tarifdatenbank** (Schalter **Teilen mit der Edibert-Tarifdatenbank erlauben**), getrennt von der Nutzungsstatistik. Ohne Zustimmung sendet der Editor nichts und fragt beim Server nichts an. Auch mit Zustimmung ist kein Tarif vorausgewählt: Im Abschnitt *Teilen* des Editors wird jeder Tarif einzeln angehakt, vorher steht dort das genaue Paket. Gesendet wird nur der Tarif selbst (Typ, Produktname, Anbieter, Land, Preise, Gebühren, Regeln), keine Installations-ID, keine Adresse, keine Verbrauchsdaten und keine Notizen. Mit Zustimmung zeigt der Editor außerdem den Prüfstatus von Tarifen aus der Datenbank und kann Vorlagen laden. Der Schalter lässt sich jederzeit wieder ausschalten; bereits gesendete Tarife bleiben in der Datenbank. Mit `EARNIE_OFFLINE=1` oder `EDIBERT_EXCHANGE_OFF=1` bleibt das Teilen auch mit Zustimmung aus.
+- **Teilen mit der Tarifdatenbank:** Benutzertarife lassen sich freiwillig an die kostenlose Earnie-TarEd-Tarifdatenbank senden, damit andere sie als Vorlage nutzen können. Dafür braucht es eine eigene Zustimmung im Abschnitt **Teilen mit der Tarifdatenbank** (Schalter **Teilen mit der Earnie-TarEd-Tarifdatenbank erlauben**), getrennt von der Nutzungsstatistik. Ohne Zustimmung sendet der Editor nichts und fragt beim Server nichts an. Auch mit Zustimmung ist kein Tarif vorausgewählt: Im Abschnitt *Teilen* des Editors wird jeder Tarif einzeln angehakt, vorher steht dort das genaue Paket. Gesendet wird nur der Tarif selbst (Typ, Produktname, Anbieter, Land, Preise, Gebühren, Regeln), keine Installations-ID, keine Adresse, keine Verbrauchsdaten und keine Notizen. Mit Zustimmung zeigt der Editor außerdem den Prüfstatus von Tarifen aus der Datenbank und kann Vorlagen laden. Der Schalter lässt sich jederzeit wieder ausschalten; bereits gesendete Tarife bleiben in der Datenbank. Mit `EARNIE_OFFLINE=1` oder `TARED_EXCHANGE_OFF=1` bleibt das Teilen auch mit Zustimmung aus.
 
 Technik: [Benutzertarife](../konfiguration/preise.md#benutzertarife-usertariffsjson)
 
@@ -326,6 +340,8 @@ Vor oder beim Start einer Rechnung braucht der Szenario-Explorer eine belastbare
 
 Die erzeugten Verbrauchsverläufe lassen sich im Explorer prüfen (Plausibilität, Monatsprofile). Stimmen Größenordnung oder Tagesgang nicht, zuerst Profil und Geräte korrigieren – sonst führen die Kostenvergleiche in die Irre.
 
+Das Verbrauchsdiagramm zeigt die modellierte PV der Szenarien und braucht dafür Klimadaten aus dem Open-Meteo-Archiv. Antwortet das Archiv nicht (Zeitüberschreitung, Ratenlimit), steht an Stelle des Diagramms eine Fehlermeldung mit der Adresse und dem Grund; der Rest der Seite (Datenstatus, Szenarien, Start der Rechnung) bleibt nutzbar. Ein Neuladen der Seite versucht den Abruf erneut.
+
 Ändern sich Parameter, aus denen der Verbrauch berechnet wird (Hausprofil, PV), müssen die Verbrauchsdaten **neu erzeugt** werden. Bis dahin bleibt der Start der Rechnung gesperrt.
 
 **Lücken in den Verbrauchsdaten:** Szenario-Explorer und Backtesting rechnen nur mit lückenlosen Stundenwerten aus `cons_data.csv` (Verbrauch und PV). Fehlt eine Stunde oder ein ganzer Tag, den ein Rechenfenster braucht, bricht die Rechnung ab. Die Meldung nennt je Tag die fehlenden Uhrzeiten oder „keine Daten“. Abhilfe: den Zeitraum auf Tage mit vollständigen Daten einschränken oder die Verbrauchsdaten neu erzeugen. Zu beachten:
@@ -346,6 +362,8 @@ Die erzeugten Verbrauchsverläufe lassen sich im Explorer prüfen (Plausibilitä
 
 **Zu kurzes Ladefenster:** Kann ein Verbraucher sein Tagesziel im erlaubten Zeitfenster nicht erreichen (z. B. E-Auto mit 3 h Ladefenster, aber 41 kWh Bedarf an diesem Tag), lädt die Optimierung so viel wie möglich. Die Referenzen rechnen mit derselben Menge; die Spalte **Hinweis** nennt, in wie vielen Fenstern das passiert ist. Häufen sich solche Fenster, das Ladefenster des E-Autos verlängern (**Hauskonfigurator → E-Auto: Ankunft ab / Fertig bis**).
 
+**Ein Lauf zur Zeit:** Auf einem Rechner läuft immer nur ein Lauf des Szenario-Explorers, denn alle Läufe teilen Fortschritt, Abbruch und Ergebnisablage. Wer einen zweiten Lauf startet, etwa in einem anderen Browser-Tab, bekommt eine Meldung und startet ihn nach dem Ende des ersten neu. Ist der erste Lauf abgestürzt, gibt Earnie die Sperre beim nächsten Start selbst frei.
+
 > **Rechenzeit:** Earnie startet für jedes Szenario einen eigenen Prozess auf einem eigenen Prozessorkern. Auf Rechnern mit wenigen Kernen dauert die Rechnung entsprechend länger. Den Szenario-Explorer daher besser nicht auf der Hardware ausführen, die später den Live-Betrieb übernimmt.
 
 **Was rechnet die Zeile „Historisch“?** Die zuvor erzeugte Last mit den Tarifen des Live-Szenarios, **ohne** PV und **ohne** Batterie. Die **Referenz ohne Speicher** rechnet dieselbe Last mit Tarif und PV-Ertrag des jeweiligen Szenarios; ein Szenario ohne PV mit dem Tarif von Live nimmt dafür die Zeile Historisch. Batterie und Lastverschiebung gehören zur **optimierten** Variante, nicht zu diesen Zeilen.
@@ -361,7 +379,7 @@ Die Auswertung umfasst unter anderem:
 
 Die Ergebnisse sind eine **Entscheidungsgrundlage** für Investition und Tarifwahl, keine exakte Prognose der nächsten Stromrechnung. Eine Gewähr, dass sie genau so eintreffen, gibt es nicht.
 
-Der volumetrische **Netznutzung Arbeitspreis** (Hausprofil) fließt in die Kosten ein. Trägt der Netzbereich einen **Leistungspreis**, weist der Szenario-Explorer ihn je Kalendermonat aus. Die Planung kennt den Preis selbst nicht, die SE-Optimierung plant aber unter einer eingetragenen Bezugsgrenze.
+Der volumetrische **Netznutzung Arbeitspreis** (Hausprofil) fließt in die Kosten ein. Trägt der Netzbereich ein **leistungsabhängiges Netzentgelt**, weist der Szenario-Explorer es je Kalendermonat aus. Die Planung kennt den Preis selbst nicht, die SE-Optimierung plant aber unter einer eingetragenen Bezugsgrenze.
 
 <a id="gesamtkosten-jahres-verbrauch-kwh"></a>
 
@@ -374,11 +392,13 @@ Alle Zeilen zählen dasselbe: den **gebuchten Hausverbrauch** der jeweiligen Zei
 | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | **Historisch** (ohne Optimierung, …) | Last des Live-Hausprofils ohne PV und Batterie über dieselben Zeitfenster wie die Optimierung      |
 | **Referenz ohne Speicher** (…)       | Last des Hausprofils des Szenarios über dieselben Zeitfenster wie die Optimierung                  |
-| **Wechselrichter-Eigenverbrauch**, **Standard-Regeln** | Grundlast und flexible Verbraucher mit derselben Energie wie die Optimierung, ohne Speicher-Standby |
+| **Wechselrichter-Eigenverbrauch** | Grundlast und flexible Verbraucher mit derselben Energie wie die Optimierung, ohne Speicher-Standby |
 | **Optimiertes Szenario**             | Gebuchte Last aus Grundlast und flexiblen Verbrauchern nach der Optimierung, ohne Speicher-Standby |
 
 
 Die Spalte **Speicher-Standby** zeigt den Eigenverbrauch der Hausbatterie (`standby_power_kw`). Er erhöht Bezug und Kosten der optimierten Szenarien und ihrer Referenzen (die den Speicher behalten, nur ohne Optimierung), zählt aber nicht als Hausverbrauch. Die Zeile Historisch (ohne PV und Speicher) hat keinen Standby. Die Spalte **Gesamtverbrauch** ist Jahres Verbrauch plus Speicher-Standby: Bei optimierten Szenarien und Referenzen liegt sie um genau den Standby über Historisch. Der Pool-Filter zählt bei optimierten Szenarien mit seinem nativen Laufzeitfenster als feste Last, so wie in den Referenzen. Dasselbe gilt für eine **Dauerlast**: ein allgemeiner Verbraucher mit einem Lauf von 24 h an jedem Wochentag (z. B. Server, Dev-PC) wird in jedem Zeitslot mit seiner Nennleistung gebucht und nicht vom Optimierer verschoben, auch wenn er live an einer Powerstation hängt (deren Energie kommt ebenfalls aus dem Hausnetz).
+
+<a id="warum-weicht-historisch-beim-jahresverbrauch-ab"></a>
 
 **Warum weicht Historisch beim Jahresverbrauch ab?**
 
@@ -411,7 +431,7 @@ Details, Berechnungsregel der Earnie-Points und Abschalten: [Betrieb – Nutzung
 
 Überzeugt die Was-wäre-wenn-Analyse, folgt die Anbindung an die Smarthome-Steuerung. Earnie liefert **Sollwerte und Freigaben**; die eigentliche Schaltlogik (Wechselrichter, Wallbox, Relais) bleibt im Smarthome-Backend – auch aus Sicherheitsgründen oder bei Ausfall von Earnie.
 
-Das Backend wird auf der Seite **Daemon Control → Smarthome-Backend** gewählt und bei Bedarf gewechselt. Welches Backend zur Anlage passt, erklärt [Smarthome-Backend wählen](../einrichtung/smarthome-backend-wahl.md). Für Loxone gibt es zusätzlich VI/VO-Vorlagen und Merker: [Loxone-Signale und Vorlagen](../referenz/loxone-signals.md).
+Das Backend wird auf der Seite **Daemon Control → Smarthome-Backend** gewählt und bei Bedarf gewechselt. Welches Backend zur Anlage passt, erklärt [Smarthome-Backend wählen](../einrichtung/smarthome-backend-wahl.md). Für Loxone gibt es zusätzlich VI/VO-Vorlagen und Merker: [Loxone-Signale und Vorlagen](../referenz/loxone-signals.md) (auf Englisch).
 
 ### Vorbereitung der Smarthome-Konfiguration
 
@@ -459,11 +479,11 @@ Die Schritte 1–2 und 6–8 gelten für alle Backends. Bei Lesen und Schreiben 
 #### Silent / Loud und Abwesenheitsmodus
 
 - **Silent / Loud:** Der Umschalter liegt auf der Seite [Optimierer-Dienst](#optimierer-dienst) (gespeichert in `runtime/local_settings.json`). Sollwerte erreichen das Smarthome-Backend nur im Loud-Modus und bei laufendem Dienst.
-- **Abwesenheitsmodus:** Das Signal ist das EHAL-Feld `sens_absent_mode`; es wird in der **Signalliste** aktiviert (Loxone-Namenskatalog: `Earnie_Abwesend`; siehe [EHAL-Com](../ui/ehal-com.md), [Loxone-Signale](../referenz/loxone-signals.md)).
+- **Abwesenheitsmodus:** Das Signal ist das EHAL-Feld `sens_absent_mode`; es wird in der **Signalliste** aktiviert (Loxone-Namenskatalog: `Earnie_Abwesend`; siehe [EHAL-Com](../ui/ehal-com.md), [Loxone-Signale](../referenz/loxone-signals.md) (auf Englisch)).
 
 #### Backend-spezifische Details
 
-- **Loxone:** [Loxone-Anbindung](../einrichtung/loxone-anbindung.md) · [Loxone-Signale und Vorlagen](../referenz/loxone-signals.md). Optional und **nur Loxone:** Loxone-Import auf **Smarthome-Backend** (siehe Hinweis unter [Vorbereitung](#vorbereitung-der-smarthome-konfiguration)); zusätzlich `python -m scripts.verify_loxone_setup`.
+- **Loxone:** [Loxone-Anbindung](../einrichtung/loxone-anbindung.md) · [Loxone-Signale und Vorlagen](../referenz/loxone-signals.md) (auf Englisch). Optional und **nur Loxone:** Loxone-Import auf **Smarthome-Backend** (siehe Hinweis unter [Vorbereitung](#vorbereitung-der-smarthome-konfiguration)); zusätzlich `python -m scripts.verify_loxone_setup`.
 - **Home Assistant:** [Home Assistant + evcc](../einrichtung/ha-evcc.md)
 - **OpenEMS:** [OpenEMS-Lab](../einrichtung/openems-lab.md)
 - **Alle Backends:** Signalnamen, Feldlisten und vollständige Checkliste unter [EHAL-Com](../ui/ehal-com.md).
@@ -492,11 +512,13 @@ Der Monitor unter **Live-Cockpit → Monitor** (Sunset-2-Sunset) zeigt Vergangen
 
 **Abwesenheitsmodus:** Ist er wirksam (Earnie-Schalter und/oder Smarthome-Signal `sens_absent_mode`), erscheint oben der Hinweis „Abwesenheitsmodus aktiv“ mit der Quelle. Verbraucher mit der Option „Inaktiv wenn abwesend“ fallen dann aus der Live-Optimierung – außer der Haus-Wärme, die mit abgesenkter Temperatur weiterläuft.
 
-**Leistungspreis:** Mit einer Bezugsgrenze im Live-Szenario oder einem Leistungspreis des Netzbereichs im laufenden Monat zeigt der Monitor unter Chart 2 (Bereich „Earnie-Effekt“) die Monatsspitze, die abgerechnete Leistung (mindestens die Mindestleistung), den Betrag des Monats bisher (brutto) und was ein kW mehr Spitze diesen Monat kostet. Ist im Monat noch nichts gemessen, steht „unbekannt“, nie 0. Kann der letzte Plan die Grenze in einzelnen Viertelstunden nicht halten, erscheint eine Warnung mit Anzahl, erster Viertelstunde und Hauptursache; die Einzelheiten und gemessene Überschreitungen stehen unter „Details zur Bezugsgrenze“. Hinweise nennen eine Grenze unter der Mindestleistung, eine noch inaktive Grenze und Zyklen, die die Grenze nicht eingeplant haben. Im Beobachtungsmodus kommt eine zweite Zeile dazu: die gemessene und die geschätzte Spitze seit Beginn der Beobachtung (ohne und mit Earnie), die geschätzte Ersparnis beim Leistungspreis zwischen beiden und die Mehrkosten für Strom im aktuellen Plan; die Details listen die Viertelstunden, in denen Earnie eingegriffen hätte. Der Wert ist Earnies eigene Messung; maßgeblich ist die Abrechnung des Netzbetreibers. Details: [Betriebsmodi](../ui/betriebsmodi.md#sunset-2-sunset-seite-monitor)
+**Schnee auf den Modulen:** Liegt Schnee auf der PV, setzt man beim betroffenen PV-Feld den Haken **❄️ <Feld> verschneit**. Earnie plant dieses Feld dann ohne PV-Ertrag, bis laut Temperaturprognose der erste Tag ohne Frost vorbei ist, und lädt bei Bedarf günstig aus dem Netz. Der Schalter endet von selbst, sobald die PV etwa 45 Minuten lang (3 Viertelstunden) wieder mindestens die Hälfte der Prognose liefert, nach einem ganzen Tag ohne Frost oder spätestens nach 14 Tagen; von Hand durch Entfernen des Hakens. Details: [Schnee auf den Modulen](../konfiguration/batterie-pv.md#schnee-schalter)
+
+**Leistungsabhängiges Netzentgelt:** Mit einer Bezugsgrenze im Live-Szenario oder einem leistungsabhängigen Netzentgelt des Netzbereichs im laufenden Monat zeigt der Monitor unter Chart 2 (Bereich „Earnie-Effekt“) die Monatsspitze, die abgerechnete Leistung (mindestens die Mindestleistung), den Betrag des Monats bisher (brutto) und was ein kW mehr Spitze diesen Monat kostet. Ist im Monat noch nichts gemessen, steht „unbekannt“, nie 0. Kann der letzte Plan die Grenze in einzelnen Viertelstunden nicht halten, erscheint eine Warnung mit Anzahl, erster Viertelstunde und Hauptursache; die Einzelheiten und gemessene Überschreitungen stehen unter „Details zur Bezugsgrenze“. Hinweise nennen eine Grenze unter der Mindestleistung, eine noch inaktive Grenze und Zyklen, die die Grenze nicht eingeplant haben. Im Beobachtungsmodus kommt eine zweite Zeile dazu: die gemessene und die geschätzte Spitze seit Beginn der Beobachtung (ohne und mit Earnie), die geschätzte Ersparnis beim leistungsabhängigen Netzentgelt zwischen beiden und die Mehrkosten für Strom im aktuellen Plan; die Details listen die Viertelstunden, in denen Earnie eingegriffen hätte. Der Wert ist Earnies eigene Messung; maßgeblich ist die Abrechnung des Netzbetreibers. Details: [Betriebsmodi](../ui/betriebsmodi.md#sunset-2-sunset-seite-monitor)
 
 **Mit Earnie gespart:** Die Kachel unter der Überschrift „Earnie-Effekt“, über Chart 2, zeigt das Ergebnis aller abgeschlossenen Sonnenaufgangs-Tage seit Beginn der Zählung, mit Datum und Anzahl der Tage. Darunter steht der laufende Tag („Heute bisher (vorläufig)“) mit denselben Zahlen wie in Chart 2, sobald der Tag gebuchte Viertelstunden hat. War Earnie insgesamt teurer, heißt die Kachel „Mit Earnie mehr ausgegeben“.
 
-- **Vergleich:** gleiche PV, gleiche Preise und je Gerät der gleiche Tagesverbrauch, aber zur gewohnten Zeit: Geräte so, wie das Hausprofil sie beschreibt (eingestellte Startzeit, Wärmemodell), der Poolfilter in seinem eigenen Fenster, das E-Auto ab dem Einstecken mit voller Leistung, ein Heizstab neben Gas, Öl oder Pellets aus und seine Wärme aus dem Brennstoff; eine Hausbatterie im Herstellermodus (Eigenverbrauch), mehrere Hausbatterien als eine gemeinsame Batterie. Grundlage sind die gemessenen Werte, keine Planwerte.
+- **Vergleich:** gleiche PV, gleiche Preise und je Gerät der gleiche Tagesverbrauch, aber zur gewohnten Zeit: Geräte so, wie das Hausprofil sie beschreibt (eingestellte Startzeit, Wärmemodell), der Poolfilter in seinem eigenen Fenster, das E-Auto ab dem Einstecken mit voller Leistung, ein Heizstab neben Gas, Öl oder Pellets aus und seine Wärme aus dem Brennstoff; eine Hausbatterie im Herstellermodus (Eigenverbrauch), mehrere Hausbatterien als eine gemeinsame Batterie. Die Vergleichsbatterie hat dieselben Lade- und Entladegrenzen und dieselbe Energiereserve wie die echte Batterie zur selben Zeit. Grundlage sind die gemessenen Werte, keine Planwerte.
 - **Laufender Tag:** Bis zum Tagesabschluss zählt nur die Batterie. Erst dann steht fest, wie viel Energie jedes Gerät bekommen hat; verschobene Geräte, E-Auto und Heizstab kommen dann dazu.
 - **Grenzen:** Die gewohnte Zeit ist das Modell aus dem Hausprofil, nicht der tatsächliche Tagesablauf. Gemessene Verbrauchsprofile nimmt das Buch bewusst nicht: Sie stammen aus der Zeit, in der Earnie die Geräte schon verschiebt. Geräte ohne eigenen Zähler zählen zur gemessenen Zeit, der Hilfetext der Kachel nennt sie. Was Powerstations aus ihrem Speicher liefern, ist nicht bewertet; ihr Laden zählt zur tatsächlichen Zeit.
 - **Ohne Hausbatterie:** Das Buch läuft auch dann; die Vergleichsanlage hat keine Batterie und es gibt keine SoC-Korrektur.
@@ -505,16 +527,18 @@ Der Monitor unter **Live-Cockpit → Monitor** (Sunset-2-Sunset) zeigt Vergangen
 
 **Ersparnis in Chart 2:** Chart 2 ist eine Kontoansicht: Zwei Linien zeigen den Kontostand seit Fensterstart mit und ohne Earnie (links von Jetzt gebucht aus dem Ersparnis-Buch, rechts der Plan gegen BL Ziel); fällt eine Linie, wird bezahlt. Die Fläche zwischen den Linien ist grün, wo die Linie mit Earnie oben liegt, sonst rot. Mit **Gemeinsamer Start** (Standard) beginnen beide bei 0 € (Abstand bei Jetzt = bisher, am Ende = gesamt), mit dem Umschalter **Ist bei Jetzt** treffen sich die Linien bei Jetzt (Abstand am Ende = erwartet, „Bisher“ als Label bei Jetzt). Das Panel darunter prüft, ob beide Seiten mit demselben Verbrauch gerechnet wurden. Beträge stehen ohne Vorzeichen, die Bedeutung als Wort dabei („gespart“, „mehr ausgegeben“). Das Dezimalzeichen folgt der Sprache des Browsers: Steht in den Spracheinstellungen Englisch vor Deutsch, zeigt Earnie einen Punkt (`2.18 €`), sonst ein Komma (`2,18 €`). Das gilt auch für kWh, kW und Prozent, für Tabellen und für die Achsen der Charts. Nur Eingabefelder zeigen weiter einen Punkt. Die SoC-Korrektur steht als eigenes Label, abgeschlossene Tage zeigen ihr **Ergebnis** aus dem Buch, ein Fenster ohne Vergangenheit den **Plan**. Details: [Charts](../ui/charts.md#chart-2-kontostand-mit-und-ohne-earnie). Der Energievergleich im Expander bezieht sich dagegen auf den vollen Planungshorizont (jetzt bis übernächster Sonnenaufgang).
 
-#### Chart 1: SoC-Linien (Plausibilität)
+#### Chart 1: Plan und SoC-Linien
 
-Ab **Jetzt** können zwei SoC-Verläufe zu sehen sein: **SoC** (Plan der Optimierung) und **SoC BL Ziel** (Gegenprobe ohne smarte Batterie und ohne preisabhängige Lastverschiebung). Kurzfassung und Farben: [Charts & Panels – Chart 1](../ui/charts.md#chart-1-leistung-soc--preis)
+Rechts von **Jetzt** zeigt Chart 1 genau den Plan, den Earnie in diesem Lauf an die Anlage gesendet hat. Findet die Optimierung keinen gültigen Plan, stellt Earnie die Batterie auf Automatik; Chart 1 zeigt dann „kein Plan (Automatik)“ statt eines Verlaufs, bis ein späterer Lauf wieder einen Plan hat.
+
+Ab **Jetzt** können zwei SoC-Verläufe zu sehen sein: **SoC** (Plan der Optimierung) und **SoC BL Ziel** (Gegenprobe ohne smarte Batterie und ohne preisabhängige Lastverschiebung, mit denselben Lade- und Entladegrenzen und derselben Energiereserve wie der Plan). Kurzfassung und Farben: [Charts & Panels – Chart 1](../ui/charts.md#chart-1-leistung-soc--preis)
 
 ### Manuelle Geräte
 
 Die Seite **Live-Cockpit → Manuelle Geräte** zeigt alle Verbraucher mit der Rolle **manuell**. Im Hauskonfigurator wird je Gerät unter **Unterstützung** eine von zwei Varianten gewählt:
 
 - **Start-Empfehlung:** Sterne und optional ein Tagesplan. Geplante Läufe erscheinen in Chart 1.
-- **Energiereserve:** Status der Powerstation und Trigger.
+- **Energiereserve:** Status der Powerstation und Trigger. Die Reserve hält Earnie nur in den einzelnen Slots, in denen Strom aus der Batterie billiger ist als aus dem Netz; davor lädt er sie in den günstigsten Slots auf. Bei flachen Preisen hält er keine Reserve. Details: [Virtuelle Powerstation](../konfiguration/batterie-pv.md#virtuelle-powerstation-carve-out).
 
 <a id="analyse-verbrauch-kosten"></a>
 
