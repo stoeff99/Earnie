@@ -178,6 +178,7 @@ Ein Verbraucherfeld `appliance_kind: "air_conditioner"` entfernt die Migration `
 | `heat_lock_max_quarterhours` | Haus Wärme mit Pflichtpause ≥ 2: längste Sperre am Stück in 15-Minuten-Slots (Default 8 = 2 h; `0` = nie sperren). |
 | `heat_preheat_enabled` | Haus Wärme: Gebäude als Wärmespeicher, Wärme des nächsten Tages darf vorgezogen werden (Default aus). Siehe [Vorheizen über Mitternacht](#waermepumpe-vorheizen). |
 | `heat_boost_pv_percent`, `heat_boost_mixed_pv_percent`, `heat_boost_mixed_margin_cent`, `heat_boost_grid_margin_cent` | Haus Wärme mit Pflichtpause ≥ 2: Schwellen für den Komfort-Boost (Default 150 %, 50 %, 5 und 2 Cent bzw. Rp/kWh). Siehe [Komfort-Boost und Sperre](#waermepumpe-boost-sperre). |
+| `heat_boost_without_prices` | Haus Wärme mit Pflichtpause ≥ 2, nur mit Preis-Feed (EKZ über MQTT): Komfort-Boost in Viertelstunden ohne dynamischen Preis (`true`) oder Boost nur bei PV-Überschuss (`false`, Default). Siehe [Ohne dynamische Preise](#waermepumpe-ohne-dynamische-preise). |
 | `path_historical_log` | Historische Leistungs-CSV (Offline → `cons_data`; typisch ein Loxone-Export). Wird aus dem Hausprofil nur für den Pool-Filter übernommen; der Loxone-Log-Import (`integrations/loxone_log_import.py`) dient Migration und Tests |
 | `signal_type` | `power` (kW) oder `binary` (Ein/Aus × `nominal_power_kw`) |
 | `log_signal_type` | Optional: abweichendes Format nur für `path_historical_log` |
@@ -270,6 +271,17 @@ Regel für den Boost (unabhängig davon, ob der Plan in diesem Slot heizt). „P
 | viel Sonne | ≥ `heat_boost_pv_percent` % der Nennleistung (150) | egal |
 | etwas Sonne und günstig | ≥ `heat_boost_mixed_pv_percent` % der Nennleistung (50) | ≤ günstigster Preis + `heat_boost_mixed_margin_cent` (5 Cent bzw. Rp/kWh) |
 | günstiges Netz | egal | ≤ günstigster Preis + `heat_boost_grid_margin_cent` (2 Cent bzw. Rp/kWh) |
+
+<a id="waermepumpe-ohne-dynamische-preise"></a>
+
+**Ohne dynamische Preise:** Mit einem Preis-Feed (EKZ über MQTT, siehe [MQTT](../einrichtung/mqtt.md)) gelten die Preisregeln nur in Viertelstunden, für die EKZ einen dynamischen Preis veröffentlicht hat. Liefert EKZ für einen Tag nur einen Einheitspreis (alle Viertelstunden gleich), übernimmt Earnie keinen dieser Werte und schreibt eine Warnung ins Log. Ebenso haben die Viertelstunden von morgen keinen dynamischen Preis, solange EKZ noch nicht veröffentlicht hat. In diesen Viertelstunden entscheidet das Häkchen **„Ohne dynamische Preise: Komfort (Boost)“** im Hauskonfigurator (Haus Wärme):
+
+| Häkchen | Boost | Sperre |
+| ------- | ----- | ------ |
+| gesetzt | immer Komfort (`set_heat_boost` = 1) | nie |
+| nicht gesetzt (Vorgabe) | nur bei PV-Überschuss ≥ `heat_boost_pv_percent` % | nie |
+
+Der Plan selbst rechnet in diesen Viertelstunden weiter mit dem aus EPEX geschätzten Preis; nur Boost und Sperre folgen dem Häkchen. Ohne Preis-Feed hat jeder Preis einen echten Tarifwert, das Häkchen hat dann keine Wirkung.
 
 Für den laufenden Slot nutzt Earnie die gemessene PV-Leistung und Hauslast, nicht die Prognose. Bei Hochnebel mit 1–2 kW PV gibt es deshalb keinen PV-Boost, auch wenn die Prognose Sonne erwartet hatte. Ein Lauf, den der Klimaregler selbst gestartet hat, löst keinen Boost aus.
 

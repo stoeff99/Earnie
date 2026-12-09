@@ -64,6 +64,23 @@ def test_parser_drops_the_copied_tail_of_unpublished_slots():
     assert max(feed.slots) == _DAY + _SLOT * 3
 
 
+def test_parser_treats_an_all_flat_message_as_no_dynamic_prices():
+    # EKZ fallback (2026-12-09): one price for every slot of the day.
+    feed = ext.parse_ekz_intervals(_payload([0.2444] * 96))
+    assert feed.flat
+    assert feed.slots == {}
+    assert feed.dropped_forward_fill == 96
+
+
+def test_flat_message_stores_nothing_and_warns(store, caplog):
+    ext.ingest_ekz_payload(_payload([0.21, 0.22]), now=_DAY)
+    with caplog.at_level("WARNING", logger=ext.__name__):
+        feed = ext.ingest_ekz_payload(_payload([0.2444] * 96), now=_DAY)
+    assert feed.flat
+    assert len(ext.load_store()["slots"]) == 2
+    assert "no dynamic prices" in caplog.text and "24.44" in caplog.text
+
+
 def test_parser_keeps_a_short_run_of_equal_prices():
     feed = ext.parse_ekz_intervals(_payload([0.20, 0.21, 0.21, 0.21]))
     assert len(feed.slots) == 4

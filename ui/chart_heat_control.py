@@ -31,9 +31,16 @@ COLOR_LOCK = "#6b7280"
 
 
 def heat_control_band_series(
-    df: pd.DataFrame, consumer: dict, *, start: int
+    df: pd.DataFrame,
+    consumer: dict,
+    *,
+    start: int,
+    dynamic: list[bool] | None = None,
 ) -> tuple[list[int], list[int]] | None:
-    """(boost, lock) per slot from ``start`` on, or None without the needed columns."""
+    """(boost, lock) per slot from ``start`` on, or None without the needed columns.
+
+    ``dynamic``: per slot from ``start`` on, whether the price is a real dynamic price.
+    """
     power_col = f"{consumer['name']} (kW)"
     needed = (power_col, PRICE_COLUMN, PV_COLUMN, LOAD_COLUMN)
     if any(col not in df.columns for col in needed) or start >= len(df):
@@ -54,8 +61,18 @@ def heat_control_band_series(
         margin_cent=lock_margin_cent(consumer),
         max_lock=max_lock_slots(consumer),
         rule=boost_rule(consumer),
+        dynamic=dynamic,
     )
     return bands.boost, [1 - flag for flag in bands.enable]
+
+
+def _dynamic_price_flags(axis: ChartSlotAxis, start: int) -> list[bool] | None:
+    """Per planned slot: real dynamic price (``None`` without the external price feed)."""
+    import config
+    from data.external_prices import published_price_flags
+
+    starts = [pd.Timestamp(ts).to_pydatetime() for ts in axis.starts.iloc[start:]]
+    return published_price_flags(starts, config.get_planning_timezone())
 
 
 def add_heat_control_bands(
@@ -73,10 +90,12 @@ def add_heat_control_bands(
         consumers = _chart_flex_consumers()
     start = max(0, int(history_slot_count or 0))
     unit = active_units().per_kwh
-    for consumer in consumers:
-        if not uses_heat_control(consumer):
-            continue
-        series = heat_control_band_series(df, consumer, start=start)
+    controlled = [consumer for consumer in consumers if uses_heat_control(consumer)]
+    if not controlled or start >= len(df):
+        return
+    dynamic = _dynamic_price_flags(axis, start)
+    for consumer in controlled:
+        series = heat_control_band_series(df, consumer, start=start, dynamic=dynamic)
         if series is None:
             continue
         indices = list(range(start, len(df)))
