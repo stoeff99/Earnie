@@ -16,6 +16,10 @@ house needs heat. Earnie adds *when* via two 0/1 signals per cycling heat pump
   of the horizon. A lock never lasts longer than ``heat_lock_max_quarterhours``; after
   that the heat pump is released for ``RELEASE_SLOTS`` before the next lock may start.
   ``heat_lock_max_quarterhours`` = 0 never locks. A boost slot is never locked.
+* Slots without a dynamic price (the EKZ feed sent its flat fallback or has not published
+  yet, ``dynamic`` False): the price rules are off. ``heat_boost_without_prices`` decides:
+  True = Comfort (boost) in every such slot, False = boost only on PV surplus
+  (``heat_boost_pv_percent``). Such a slot is never locked.
 
 The rule is a pure function over the plan (:func:`control_bands`); the live daemon
 carries the running lock / release count from one quarter-hour slot to the next in a
@@ -54,12 +58,17 @@ BOOST_FIELDS: dict[str, float] = {
 }
 
 
+BOOST_WITHOUT_PRICES_FIELD = "heat_boost_without_prices"
+
+
 @dataclass(frozen=True)
 class BoostRule:
     pv_percent: float = DEFAULT_BOOST_PV_PERCENT
     mixed_pv_percent: float = DEFAULT_BOOST_MIXED_PV_PERCENT
     mixed_margin_cent: float = DEFAULT_BOOST_MIXED_MARGIN_CENT
     grid_margin_cent: float = DEFAULT_BOOST_GRID_MARGIN_CENT
+    # Slots without a dynamic price: True = Comfort, False = PV-surplus boost only.
+    without_prices: bool = False
 _SLOT = timedelta(minutes=15)
 _lock = threading.Lock()
 
@@ -104,6 +113,7 @@ def boost_rule(consumer: dict) -> BoostRule:
         mixed_pv_percent=values["heat_boost_mixed_pv_percent"],
         mixed_margin_cent=values["heat_boost_mixed_margin_cent"],
         grid_margin_cent=values["heat_boost_grid_margin_cent"],
+        without_prices=bool(consumer.get(BOOST_WITHOUT_PRICES_FIELD, False)),
     )
 
 
@@ -128,6 +138,14 @@ def boost_slot(
     )
 
 
+def boost_slot_without_price(pv_surplus_kw: float, *, nominal_kw: float, rule: BoostRule) -> bool:
+    """Slot without a dynamic price: the chosen Comfort setting, else PV surplus alone."""
+    if rule.without_prices:
+        return True
+    surplus_percent = 100.0 * float(pv_surplus_kw) / float(nominal_kw) if nominal_kw > 0 else 0.0
+    return surplus_percent >= rule.pv_percent
+
+
 def control_bands(
     on: Sequence[bool],
     prices: Sequence[float],
@@ -139,24 +157,37 @@ def control_bands(
     carry: Carry = Carry(),
     release_slots: int = RELEASE_SLOTS,
     rule: BoostRule = BoostRule(),
+    dynamic: Sequence[bool] | None = None,
 ) -> Bands:
-    """Boost and enable per slot from the plan, the import price and the PV surplus."""
+    """Boost and enable per slot from the plan, the import price and the PV surplus.
+
+    ``dynamic``: per slot, whether its price is a real dynamic price (``None`` = all are).
+    """
     if not len(on) == len(prices) == len(pv_surplus_kw):
         raise ValueError(
             "Wärmepumpen-Steuerung: Plan, Preise und PV-Überschuss müssen gleich lang sein."
         )
+    if dynamic is None:
+        dynamic = [True] * len(prices)
+    elif len(dynamic) != len(prices):
+        raise ValueError(
+            "Wärmepumpen-Steuerung: Preis-Kennzeichen und Preise müssen gleich lang sein."
+        )
     if not prices:
         return Bands([], [], Carry())
-    cheapest = min(float(p) for p in prices)
+    real_prices = [float(p) for p, real in zip(prices, dynamic) if real]
+    cheapest = min(real_prices) if real_prices else 0.0
     boost = [
         1
-        if boost_slot(
-            surplus, price, nominal_kw=nominal_kw, cheapest_price=cheapest, rule=rule
+        if (
+            boost_slot(surplus, price, nominal_kw=nominal_kw, cheapest_price=cheapest, rule=rule)
+            if real
+            else boost_slot_without_price(surplus, nominal_kw=nominal_kw, rule=rule)
         )
         else 0
-        for surplus, price in zip(pv_surplus_kw, prices)
+        for surplus, price, real in zip(pv_surplus_kw, prices, dynamic)
     ]
-    planned_prices = [float(p) for p, flag in zip(prices, on) if flag]
+    planned_prices = [float(p) for p, flag, real in zip(prices, on, dynamic) if flag and real]
     if max_lock <= 0 or not planned_prices:
         # Without a planned heating slot there is no price to compare against.
         return Bands(boost, [1] * len(on), Carry())
@@ -165,7 +196,9 @@ def control_bands(
     enable: list[int] = []
     after_first = Carry()
     for index, (flag, price) in enumerate(zip(on, prices)):
-        wants_lock = not flag and not boost[index] and float(price) >= threshold
+        wants_lock = (
+            dynamic[index] and not flag and not boost[index] and float(price) >= threshold
+        )
         if release > 0:
             enable.append(1)
             release -= 1
@@ -237,6 +270,18 @@ def _slot_start(row: dict[str, Any]) -> datetime:
     return slot.replace(tzinfo=None, second=0, microsecond=0)
 
 
+def _dynamic_price_flags(matrix: Sequence[dict[str, Any]]) -> list[bool] | None:
+    """Per matrix slot: real dynamic price from the external feed (``None`` = no feed)."""
+    import config
+    from data.external_prices import published_price_flags
+
+    starts = []
+    for row in matrix:
+        _slot_start(row)  # validates slot_datetime
+        starts.append(row["slot_datetime"])
+    return published_price_flags(starts, config.get_planning_timezone())
+
+
 def live_heat_controls(
     consumers: Sequence[dict],
     kw_horizon: dict[str, Sequence[float]],
@@ -247,6 +292,7 @@ def live_heat_controls(
     if not targets or not matrix:
         return {}
     slot = _slot_start(matrix[0])
+    dynamic_all = _dynamic_price_flags(matrix)
     out: dict[str, dict[str, int]] = {}
     with _lock:
         state = _load_state()
@@ -265,6 +311,7 @@ def live_heat_controls(
                 max_lock=max_lock_slots(consumer),
                 carry=carry,
                 rule=boost_rule(consumer),
+                dynamic=None if dynamic_all is None else dynamic_all[:horizon],
             )
             out[cid] = {"boost": bands.boost[0], "enable": bands.enable[0]}
             state[cid] = {
@@ -273,12 +320,15 @@ def live_heat_controls(
                 "carry_after": bands.carry_after_first.__dict__,
             }
             logger.info(
-                "Wärmepumpe %s: Boost=%d Freigabe=%d (Sperre seit %d Slots, Freigabe-Rest %d)",
+                "Wärmepumpe %s: Boost=%d Freigabe=%d (Sperre seit %d Slots, Freigabe-Rest %d)%s",
                 cid,
                 bands.boost[0],
                 bands.enable[0],
                 bands.carry_after_first.locked_slots,
                 bands.carry_after_first.release_left,
+                ""
+                if dynamic_all is None or dynamic_all[0]
+                else " — kein dynamischer Preis, Einstellung 'Ohne dynamische Preise'",
             )
         _save_state(state)
     return out

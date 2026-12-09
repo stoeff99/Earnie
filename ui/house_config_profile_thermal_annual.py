@@ -11,6 +11,7 @@ from house_config.profile_schema_defaults import (
 from house_config.currency_display import display_label
 from optimizer.heat_control import (
     BOOST_FIELDS,
+    BOOST_WITHOUT_PRICES_FIELD,
     DEFAULT_LOCK_MARGIN_CENT,
     DEFAULT_MAX_LOCK_QUARTERHOURS,
 )
@@ -511,6 +512,17 @@ def _render_heat_control_fields(consumer: dict, index: int, *, session_scope: st
             help=help_text,
             key=_scoped_key(session_scope, f"hc_ta_{key}_{index}"),
         )
+    out[BOOST_WITHOUT_PRICES_FIELD] = st.checkbox(
+        "Ohne dynamische Preise: Komfort (Boost)",
+        value=bool(consumer.get(BOOST_WITHOUT_PRICES_FIELD, False)),
+        help=(
+            "Gilt für Viertelstunden ohne dynamischen Preis aus dem Preis-Feed (EKZ liefert "
+            "nur einen Einheitspreis oder hat noch nicht veröffentlicht). Angehakt: Komfort-"
+            "Boost in jeder solchen Viertelstunde. Nicht angehakt: Boost nur bei "
+            "PV-Überschuss. Gesperrt wird in diesen Viertelstunden nie."
+        ),
+        key=_scoped_key(session_scope, f"hc_ta_{BOOST_WITHOUT_PRICES_FIELD}_{index}"),
+    )
     return out
 
 

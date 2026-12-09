@@ -77,6 +77,7 @@ HEAT_CONTROL_KEYS: tuple[str, ...] = (
     "heat_boost_mixed_margin_cent",
     "heat_boost_grid_margin_cent",
     "heat_preheat_enabled",
+    "heat_boost_without_prices",
 )
 _BOOST_KEYS = HEAT_CONTROL_KEYS[2:6]
 
@@ -159,6 +160,8 @@ def normalize_thermal_annual_consumer(
             spec[key] = max(0.0, float(raw[key]))
     if "heat_preheat_enabled" in raw:
         spec["heat_preheat_enabled"] = bool(raw["heat_preheat_enabled"])
+    if "heat_boost_without_prices" in raw:
+        spec["heat_boost_without_prices"] = bool(raw["heat_boost_without_prices"])
     if "max_pulses_per_day" in raw:
         spec["max_pulses_per_day"] = max(1, int(raw.get("max_pulses_per_day", 4) or 4))
     min_on = int(spec.get("min_on_quarterhours", 1) or 1)
