@@ -162,6 +162,20 @@ def test_live_skips_non_cycling_and_gap_resets(state_file):
     assert later["waermepumpe"] == {"boost": 0, "enable": 0}
 
 
+def test_live_heat_pump_missing_from_plan_is_released_not_dropped(state_file):
+    """Day target met → the MILP drops the heat pump; it must still get a decision.
+
+    Without one, the Loxone write fell back to "enable only while the plan heats" and
+    locked the heat pump until midnight (alpha, 2026-12-09 19:00–24:00).
+    """
+    out = heat_control.live_heat_controls([_wp()], {}, _matrix(_T0, [50.0, 10.0]))
+    assert out["waermepumpe"] == {"boost": 0, "enable": 1}
+    cheap = heat_control.live_heat_controls(
+        [_wp()], {}, _matrix(_T0 + timedelta(minutes=15), [10.0, 50.0])
+    )
+    assert cheap["waermepumpe"] == {"boost": 1, "enable": 1}
+
+
 def test_live_boost_uses_measured_pv_of_slot_zero(state_file):
     kws = {"waermepumpe": [0.0, 0.0]}
     matrix = _matrix(_T0, [30.0, 20.0])
