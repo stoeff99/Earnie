@@ -287,8 +287,12 @@ def live_heat_controls(
     kw_horizon: dict[str, Sequence[float]],
     matrix: Sequence[dict[str, Any]],
 ) -> dict[str, dict[str, int]]:
-    """Slot-0 ``{"boost", "enable"}`` per heat-controlled consumer; updates the state file."""
-    targets = [c for c in consumers if uses_heat_control(c) and str(c["id"]) in kw_horizon]
+    """Slot-0 ``{"boost", "enable"}`` per heat-controlled consumer; updates the state file.
+
+    A heat pump missing from ``kw_horizon`` is not in the plan (e.g. its day's heat target
+    is already met): it plans no heating, so it is never locked and boosts by the rules.
+    """
+    targets = [c for c in consumers if uses_heat_control(c)]
     if not targets or not matrix:
         return {}
     slot = _slot_start(matrix[0])
@@ -298,7 +302,7 @@ def live_heat_controls(
         state = _load_state()
         for consumer in targets:
             cid = str(consumer["id"])
-            kws = list(kw_horizon[cid])
+            kws = list(kw_horizon.get(cid) or [0.0] * len(matrix))
             horizon = min(len(kws), len(matrix))
             carry = _carry_in(state.get(cid), slot)
             rows = matrix[:horizon]
@@ -320,7 +324,7 @@ def live_heat_controls(
                 "carry_after": bands.carry_after_first.__dict__,
             }
             logger.info(
-                "Wärmepumpe %s: Boost=%d Freigabe=%d (Sperre seit %d Slots, Freigabe-Rest %d)%s",
+                "Wärmepumpe %s: Boost=%d Freigabe=%d (Sperre seit %d Slots, Freigabe-Rest %d)%s%s",
                 cid,
                 bands.boost[0],
                 bands.enable[0],
@@ -329,6 +333,7 @@ def live_heat_controls(
                 ""
                 if dynamic_all is None or dynamic_all[0]
                 else " — kein dynamischer Preis, Einstellung 'Ohne dynamische Preise'",
+                "" if cid in kw_horizon else " — nicht im Plan (Tagesziel erreicht), keine Sperre",
             )
         _save_state(state)
     return out
