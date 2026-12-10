@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 _SCRIPT = Path(__file__).parent / "scripts" / "run_page_house_config.py"
@@ -88,3 +89,59 @@ def test_climate_fetch_over_budget_shows_error_instead_of_hanging(monkeypatch, t
     at = AppTest.from_file(str(_SCRIPT)).run(timeout=_TIMEOUT_S)
     assert not at.exception
     assert any("Budget überschritten" in err.value for err in at.error)
+
+
+class _BadRequest:
+    """Archive answer HTTP 400: ``raise_for_status`` raises a plain ``requests.HTTPError``."""
+
+    status_code = 400
+    headers: dict = {}
+
+    def raise_for_status(self):
+        import requests
+
+        raise requests.HTTPError("400 Client Error: Bad Request", response=self)
+
+    def json(self):
+        return {}
+
+
+@pytest.mark.parametrize("failure", ["read_timeout", "http_400"])
+def test_open_meteo_unreachable_shows_error_instead_of_a_traceback(monkeypatch, tmp_path, failure):
+    """rc.2 on Streamlit Cloud: one TLS handshake to the archive timed out (read timeout 10 s)
+    and the whole page crashed with ``ApiUnreachableError``. An HTTP error answer (plain
+    ``requests.HTTPError``) took the same way. The page now shows a message."""
+    import requests
+
+    from data import open_meteo_solar_archive as archive
+    from optimizer.thermal_year_cache import clear_year_model_caches
+
+    requested: list[str] = []
+
+    def failing_get(url, params=None, timeout=None, **_kwargs):
+        requested.append(url)
+        if failure == "http_400":
+            return _BadRequest()
+        raise requests.exceptions.ReadTimeout(
+            f"HTTPSConnectionPool(host='archive-api.open-meteo.com', port=443): "
+            f"Read timed out. (read timeout={timeout})"
+        )
+
+    def through_real_session(**_kwargs):
+        # The apptest conftest mocks the chunk fetch; go through the real HTTP layer instead.
+        from data import opendata_session
+        from opendata import open_meteo
+
+        return opendata_session.session().get_json(open_meteo.ARCHIVE_URL, {})
+
+    monkeypatch.setattr(requests, "get", failing_get)
+    monkeypatch.setattr(archive, "_fetch_hourly_archive_chunk", through_real_session)
+    monkeypatch.setattr(archive, "_fetch_archive_payload", through_real_session)
+    monkeypatch.setenv("EARNIE_OPEN_METEO_CACHE_PATH", str(tmp_path / "cold_cache"))
+    monkeypatch.setattr(archive, "OPEN_METEO_CACHE_DIR", tmp_path / "cold_cache")
+    archive.clear_open_meteo_bundle_mem_cache()
+    clear_year_model_caches()
+    at = AppTest.from_file(str(_SCRIPT)).run(timeout=_TIMEOUT_S)
+    assert requested, "the page must reach the archive fetch for this test to mean anything"
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Open-Meteo" in err.value and "nicht nutzbar" in err.value for err in at.error)

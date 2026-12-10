@@ -92,7 +92,7 @@ Die typischen Wege im Überblick:
 
 Details: [Container](../einrichtung/container.md) · [VMware `vctl` (Windows-PC)](../einrichtung/vmware-vctl.md) · [Betrieb](../einrichtung/betrieb.md)
 
-Nach dem ersten Start öffnet Earnie die Seite **Smarthome-Backend** (unter **Daemon Control**). Dort wird das Backend gewählt und verbunden; **Optimierer-Dienst** und **EHAL-Com** sind erst danach freigeschaltet. Weitere Seiten wie Monitor oder Szenario-Explorer erscheinen, sobald die Einrichtung weit genug ist.
+Nach dem ersten Start öffnet Earnie die Seite **Smarthome-Backend** (unter **Daemon Control**). Dort wird das Backend gewählt und verbunden; **Optimierer-Dienst** und **EHAL-Com** sind erst danach freigeschaltet. Weitere Seiten wie Monitor oder Szenario-Explorer erscheinen, sobald die Einrichtung weit genug ist. Die gerade geöffnete Seite bleibt dabei offen; eine neue Startseite gilt erst, wenn Earnie neu geöffnet wird.
 
 
 
@@ -135,7 +135,7 @@ Ein **Hausprofil** beschreibt den Standort und wer bzw. was im Haus Strom verbra
 - **Standort** (Pflicht): Breite, Länge, Land und Region (Feiertage). Aus dem Land leitet Earnie die Zeitzone ab, die für Sonnenzeiten und PV-Prognose wichtig ist.
 - **Netzanschluss & Netzentgelt** (Pflicht): Netzbereich oder eigener Arbeitspreis; ohne Netzbereich wird das Profil nicht gespeichert. Im Kasten **„Anlagenweit – gilt für alle Profile“** stehen die Einspeisebegrenzung und die Angaben zum Netz-Zähler (Live).
 - **Sonne & Horizont:** Horizont (Berge, Nachbarhäuser, Bäume) und Vorschlagswerte für Neigung und Azimut neuer PV-Felder und des Solarkollektors.
-- **Heizung:** Schalter **„Heizung betrachten“**. Aus (Standard) bleibt die Heizung in der Grundlast und es ist nichts weiter einzugeben. An: Gebäude (Wohnfläche, Gebäudeklasse bzw. HWB, Bauweise), Regelung (Solltemperatur, Heizband, Heizgrenze, Absenkung bei Abwesenheit), Wärmegewinne und unter **Experte** der Verlustkoeffizient H; danach unter **Verbraucher** die Haus-Wärme anlegen. Ausschalten löscht keine Werte. Details: [Gebäude / Wärmebedarf](../konfiguration/flexible-verbraucher.md#gebäude--wärmebedarf-hausprofil).
+- **Heizung:** Schalter **„Heizung betrachten“**. Aus (Standard) bleibt die Heizung in der Grundlast und es ist nichts weiter einzugeben. An: Gebäude (Wohnfläche, Gebäudeklasse bzw. HWB, Bauweise), Regelung (Solltemperatur, Heizband, Heizgrenze, Absenkung bei Abwesenheit), Wärmegewinne und unter **Experte** der Verlustkoeffizient H. Diese Gebäudedaten gelten für jedes Heizsystem und werden nur einmal eingegeben. Das Heizsystem ist der Verbraucher **Haus Wärme** unter **Verbraucher** und bei eingeschalteter Heizung nötig; der Button **„Haus Wärme“ anlegen** in der Gruppe Heizung legt ihn an und öffnet ihn. Ausschalten löscht keine Werte. Details: [Gebäude / Wärmebedarf](../konfiguration/flexible-verbraucher.md#gebäude--wärmebedarf-hausprofil).
 - **Kühlung:** Klimaanlage im Hausmodell, siehe [Kühlung](../konfiguration/flexible-verbraucher.md#kuehlung).
 - **Verbraucher:** z. B. Haus-Wärme, E-Auto, Pool oder generische Geräte. Direkt darunter die **Grundlast**: typischer Haushaltsverbrauch, der nach Abzug der Verbraucher bleibt.
 - **Abwesenheit:** Schalter **„Abwesend / Urlaub“** für den Abwesenheitsmodus im Live-Betrieb; je Verbraucher optional **„Inaktiv wenn abwesend“** (im Verbraucher unter **Betrieb**). Der Modus wirkt, sobald der Earnie-Schalter **oder** das Abwesenheitssignal am aktiven Smarthome-Backend eingeschaltet ist (EHAL-Feld `sens_absent_mode`, Zuordnung in der **Signalliste**; Loxone-Namenskatalog: `Earnie_Abwesend`). Details: [Flexible Verbraucher – Abwesenheitsmodus](../konfiguration/flexible-verbraucher.md#abwesenheitsmodus-live).
@@ -218,7 +218,7 @@ Im Komponenten-Katalog unter PV-Felder:
 
 - **Leistung:** installierte Leistung in **kWp**.
 - **Ausrichtung:** Dachneigung und Azimut (Süd ≈ 0°, Ost negativ, West positiv).
-- **Wechselrichter:** der zugeordnete Wechselrichter (`inverter_id`).
+- **Wechselrichter:** der zugeordnete Wechselrichter (`inverter_id`). **Neuen Wechselrichter für dieses PV-Feld anlegen** legt einen Hybrid-Wechselrichter mit Vorschlagswerten an, speichert ihn sofort und wählt ihn aus; er steht danach im Tab **Wechselrichter** und lässt sich dort anpassen.
 
 Es können mehrere PV-Felder angelegt werden. Szenarien können sie einzeln auswählen und kombinieren – so lässt sich z. B. eine geplante Erweiterung vorab durchrechnen.
 
@@ -510,7 +510,7 @@ Gibt es E-Autos mit dynamischer Wallbox-Zuordnung, steht oben der Abschnitt **Wa
 
 Der Monitor unter **Live-Cockpit → Monitor** (Sunset-2-Sunset) zeigt Vergangenheit, Gegenwart und Vorausschau in einem Cockpit. Am Desktop umfasst das Fenster SA₀→SA₂ (SA = Sonnenaufgang), auf dem Smartphone wird es in Abschnitte von Sonnenaufgang zu Sonnenaufgang geteilt. Chart 1, SoC-Linien und Sankey: [Charts & Panels](../ui/charts.md) · Modus: [Betriebsmodi](../ui/betriebsmodi.md)
 
-**Abwesenheitsmodus:** Ist er wirksam (Earnie-Schalter und/oder Smarthome-Signal `sens_absent_mode`), erscheint oben der Hinweis „Abwesenheitsmodus aktiv“ mit der Quelle. Verbraucher mit der Option „Inaktiv wenn abwesend“ fallen dann aus der Live-Optimierung – außer der Haus-Wärme, die mit abgesenkter Temperatur weiterläuft.
+**Abwesenheitsmodus:** Ist er wirksam (Earnie-Schalter und/oder Smarthome-Signal `sens_absent_mode`), erscheint oben der Hinweis „Abwesenheitsmodus aktiv“ mit der Quelle. Verbraucher mit der Option „Inaktiv wenn abwesend“ fallen dann aus der Live-Optimierung – außer der Haus-Wärme, die mit abgesenkter Temperatur weiterläuft. Die Energiereserven virtueller Powerstations hält Earnie in dieser Zeit nicht. Nach der Rückkehr lädt es sie preisoptimal wieder auf.
 
 **Schnee auf den Modulen:** Liegt Schnee auf der PV, setzt man beim betroffenen PV-Feld den Haken **❄️ <Feld> verschneit**. Earnie plant dieses Feld dann ohne PV-Ertrag, bis laut Temperaturprognose der erste Tag ohne Frost vorbei ist, und lädt bei Bedarf günstig aus dem Netz. Der Schalter endet von selbst, sobald die PV etwa 45 Minuten lang (3 Viertelstunden) wieder mindestens die Hälfte der Prognose liefert, nach einem ganzen Tag ohne Frost oder spätestens nach 14 Tagen; von Hand durch Entfernen des Hakens. Details: [Schnee auf den Modulen](../konfiguration/batterie-pv.md#schnee-schalter)
 
