@@ -2,6 +2,35 @@
 
 Same image family as `earnie/`. Pre-releases and official releases both bump this tree (`version:` = newest including alpha/rc on pre-release tags; matches stable on official tags).
 
+## 2.8.0
+
+- Earnie 2.8 plant mehrere E-Autos und Wallboxen, kennt Brennstoff-Heizungen mit Heizstab, rechnet mit einem genaueren, thermischen Hausmodell, bringt einen Tarif-Editor, berücksichtigt die leistungsabhängigen Netzentgelte in Österreich ab 2027 und zeigt die Ersparnis aus echten Messwerten.
+  - Loxone-Vorlagen und Home-Assistant-Paket neu erzeugen und importieren
+  - Mehrere E-Autos und Wallboxen, auch dynamisch zugeordnet
+  - Öl, Gas, Pellets und Fernwärme mit optionalem Heizstab. Verschiedene Heizsysteme können verglichen werden
+  - Genaueres thermisches Hausmodell und Editor für Verschattung von PV und Fenster
+  - Neu: Tarif-Editor für eigene Tarife
+  - Optimierung für leistungsabhängige Netzentgelte (Österreich ab 2027) vorbereitet
+  - Chart „Mit Earnie gespart“ aus gemessenen Werten
+- Earnie release: [2.8.0](https://github.com/JochenTCC/Earnie/releases/tag/v2.8.0)
+
+## 2.8.0-rc.5
+
+- Pins Earnie `2.8.0-rc.5` (`ghcr.io/jochentcc/earnie-energy:2.8.0-rc.5`).
+- Earnie release: [2.8.0-rc.5](https://github.com/JochenTCC/Earnie/releases/tag/v2.8.0-rc.5)
+
+## 2.8.0-rc.1
+
+- Release-Kandidat für Earnie 2.8: mehrere E-Autos und Wallboxen, Brennstoff-Heizungen mit Heizstab, ein genaueres, thermisches Hausmodell, ein Tarif-Editor, Vorbereitung auf die leistungsabhängigen Netzentgelte in Österreich ab 2027 und die Ersparnis aus echten Messwerten.
+  - Nach dem Update: Konfigurationsmigration per Assistent, mit Backup
+  - Loxone-Vorlagen und Home-Assistant-Paket neu erzeugen und importieren
+  - Mehrere E-Autos und Wallboxen, auch dynamisch zugeordnet
+  - Öl, Gas, Pellets und Fernwärme mit optionalem Heizstab
+  - Genaueres thermisches Hausmodell und Editor für die Verschattung
+  - Neu: Tarif-Editor für eigene Tarife
+  - Chart „Mit Earnie gespart“ aus gemessenen Werten
+- Earnie release: [2.8.0-rc.1](https://github.com/JochenTCC/Earnie/releases/tag/v2.8.0-rc.1)
+
 ## 2.8.0-beta.1
 
 - Erste Beta der Linie 2.8: mehrere E-Autos und Wallboxen, Brennstoff-Heizungen mit Heizstab und Heizsystem-Vergleich, ein genaueres Hausmodell, ein Tarif-Editor, Leistungspreis und Bezugsgrenze sowie eine Ersparnis-Kachel mit echten Messwerten.
