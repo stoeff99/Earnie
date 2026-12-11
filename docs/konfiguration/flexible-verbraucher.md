@@ -274,14 +274,14 @@ Regel für den Boost (unabhängig davon, ob der Plan in diesem Slot heizt). „P
 
 <a id="waermepumpe-ohne-dynamische-preise"></a>
 
-**Ohne dynamische Preise:** Mit einem Preis-Feed (EKZ über MQTT, siehe [MQTT](../einrichtung/mqtt.md)) gelten die Preisregeln nur in Viertelstunden, für die EKZ einen dynamischen Preis veröffentlicht hat. Liefert EKZ für einen Tag nur einen Einheitspreis (alle Viertelstunden gleich), übernimmt Earnie keinen dieser Werte und schreibt eine Warnung ins Log. Ebenso haben die Viertelstunden von morgen keinen dynamischen Preis, solange EKZ noch nicht veröffentlicht hat. In diesen Viertelstunden entscheidet das Häkchen **„Ohne dynamische Preise: Komfort (Boost)“** im Hauskonfigurator (Haus Wärme):
+**Ohne dynamische Preise:** Mit einem Preis-Feed (EKZ über MQTT, siehe [MQTT](../einrichtung/mqtt.md)) gelten die Preisregeln nur in Viertelstunden, für die EKZ einen dynamischen Preis veröffentlicht hat. Liefert EKZ für einen Tag nur einen Einheitspreis (alle Viertelstunden gleich), rechnet Earnie mit diesem Einheitspreis, zählt ihn aber nicht als dynamischen Preis und schreibt eine Warnung ins Log. Ebenso haben die Viertelstunden von morgen keinen dynamischen Preis, solange EKZ noch nicht veröffentlicht hat. In diesen Viertelstunden entscheidet das Häkchen **„Ohne dynamische Preise: Komfort (Boost)“** im Hauskonfigurator (Haus Wärme):
 
 | Häkchen | Boost | Sperre |
 | ------- | ----- | ------ |
 | gesetzt | immer Komfort (`set_heat_boost` = 1) | nie |
 | nicht gesetzt (Vorgabe) | nur bei PV-Überschuss ≥ `heat_boost_pv_percent` % | nie |
 
-Der Plan selbst rechnet in diesen Viertelstunden weiter mit dem aus EPEX geschätzten Preis; nur Boost und Sperre folgen dem Häkchen. Ohne Preis-Feed hat jeder Preis einen echten Tarifwert, das Häkchen hat dann keine Wirkung.
+Der Plan rechnet in diesen Viertelstunden mit dem Einheitspreis von EKZ bzw., solange EKZ noch nicht veröffentlicht hat, mit dem aus EPEX geschätzten Preis; nur Boost und Sperre folgen dem Häkchen. Ohne Preis-Feed hat jeder Preis einen echten Tarifwert, das Häkchen hat dann keine Wirkung.
 
 Für den laufenden Slot nutzt Earnie die gemessene PV-Leistung und Hauslast, nicht die Prognose. Bei Hochnebel mit 1–2 kW PV gibt es deshalb keinen PV-Boost, auch wenn die Prognose Sonne erwartet hatte. Ein Lauf, den der Klimaregler selbst gestartet hat, löst keinen Boost aus.
 

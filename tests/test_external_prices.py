@@ -64,21 +64,53 @@ def test_parser_drops_the_copied_tail_of_unpublished_slots():
     assert max(feed.slots) == _DAY + _SLOT * 3
 
 
-def test_parser_treats_an_all_flat_message_as_no_dynamic_prices():
+def test_parser_keeps_an_all_flat_message_as_flat_prices():
     # EKZ fallback (2026-12-09): one price for every slot of the day.
     feed = ext.parse_ekz_intervals(_payload([0.2444] * 96))
     assert feed.flat
-    assert feed.slots == {}
-    assert feed.dropped_forward_fill == 96
+    assert len(feed.slots) == 96
+    assert list(feed.slots.values()) == pytest.approx([24.44] * 96)
+    assert feed.dropped_forward_fill == 0
 
 
-def test_flat_message_stores_nothing_and_warns(store, caplog):
-    ext.ingest_ekz_payload(_payload([0.21, 0.22]), now=_DAY)
+def test_flat_message_is_stored_as_flat_and_warns(store, caplog):
+    ext.ingest_ekz_payload(_payload([0.21, 0.22], start=_DAY - _SLOT * 2), now=_DAY)
     with caplog.at_level("WARNING", logger=ext.__name__):
-        feed = ext.ingest_ekz_payload(_payload([0.2444] * 96), now=_DAY)
+        feed = ext.ingest_ekz_payload(_payload([0.2444] * 8), now=_DAY)
     assert feed.flat
-    assert len(ext.load_store()["slots"]) == 2
+    doc = ext.load_store()
+    assert len(doc["slots"]) == 2 and len(doc["flat_slots"]) == 8
+    summary = ext.store_summary()
+    assert (summary["slots"], summary["flat"]) == (10, 8)
     assert "no dynamic prices" in caplog.text and "24.44" in caplog.text
+
+
+def test_newest_message_wins_between_flat_and_dynamic(store):
+    ext.ingest_ekz_payload(_payload([0.2444] * 8), now=_DAY)
+    ext.ingest_ekz_payload(_payload([0.20, 0.21]), now=_DAY)  # EKZ publishes after all
+    doc = ext.load_store()
+    assert len(doc["slots"]) == 2 and len(doc["flat_slots"]) == 6
+    ext.ingest_ekz_payload(_payload([0.2444] * 8), now=_DAY)  # and falls back again
+    doc = ext.load_store()
+    assert doc["slots"] == {} and len(doc["flat_slots"]) == 8
+
+
+def test_market_uses_the_flat_price_without_estimate_or_fit(store):
+    slots = [_DAY + _SLOT * i for i in range(8)]
+    epex = {slot: 10.0 + i for i, slot in enumerate(slots)}
+    ext.ingest_ekz_payload(_payload([0.2444] * 8), now=_DAY)
+    result = ext.external_market(slots, epex, now=_DAY)
+    assert result.estimated == 0 and result.fit is None
+    assert list(result.market.values()) == pytest.approx([24.44] * 8)
+    assert ext.store_summary()["pairs"] == 0  # flat prices never enter the EPEX fit
+
+
+def test_flat_slots_are_not_dynamic(store, monkeypatch):
+    monkeypatch.setattr(ext, "external_tariff_id", lambda: "ekz")
+    ext.ingest_ekz_payload(_payload([0.2444] * 4), now=_DAY)
+    ext.ingest_ekz_payload(_payload([0.20, 0.21], start=_DAY + _SLOT * 4), now=_DAY)
+    starts = [_DAY + _SLOT * i for i in range(6)]
+    assert ext.published_price_flags(starts, "UTC") == [False] * 4 + [True] * 2
 
 
 def test_parser_keeps_a_short_run_of_equal_prices():

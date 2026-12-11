@@ -125,7 +125,7 @@ def _wp(**extra):
 
 
 def test_live_flat_day_follows_the_checkbox(feed):
-    feed([])  # EKZ sent only its flat fallback: nothing published for today
+    feed([])  # EKZ sent only its flat fallback: no dynamic price for today
     kws = {"waermepumpe": [0.0] * 4}
     eco = heat_control.live_heat_controls([_wp()], kws, _matrix([24.4] * 4))
     assert eco["waermepumpe"] == {"boost": 0, "enable": 1}
