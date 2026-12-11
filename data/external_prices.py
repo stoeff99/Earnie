@@ -8,6 +8,11 @@ The EKZ series already contains grid use and levies, so that tariff gets no
 Slots the feed has not published yet are estimated from EPEX with a linear fit
 ``external ≈ a + b · EPEX`` over stored (EPEX, external) pairs of the same slots. Too few
 pairs is an error, never a guess.
+
+A message with one price for every interval is EKZ's fallback without a dynamic tariff. Its
+price is the tariff of those slots (store key ``flat_slots``), but it is no dynamic price:
+heat pumps treat the slots as "ohne dynamische Preise" and the EPEX fit ignores them. The
+newest message wins per slot (a later dynamic message replaces flat slots and vice versa).
 """
 from __future__ import annotations
 
@@ -67,7 +72,8 @@ def parse_ekz_intervals(payload: bytes | str) -> ParsedFeed:
     Uses ``chf_per_kwh_sum`` (energy, grid use and levies, without VAT). ``total_chf`` adds a
     per-hour fee to a per-kWh price and is ignored. A trailing run of identical values is the
     plugin's copy of the last published slot: only its first slot counts. A message whose
-    intervals all carry the same price is EKZ's fallback without dynamic prices: no slot counts.
+    intervals all carry the same price is EKZ's fallback without dynamic prices: every slot
+    keeps that price, with ``flat`` set.
     """
     text = payload.decode("utf-8") if isinstance(payload, bytes) else str(payload)
     try:
@@ -96,10 +102,7 @@ def parse_ekz_intervals(payload: bytes | str) -> ParsedFeed:
     while run < len(rows) and rows[-run - 1][1] == rows[-1][1]:
         run += 1
     flat = run >= FORWARD_FILL_MIN_RUN and run == len(rows)
-    if flat:
-        dropped = run
-    else:
-        dropped = run - 1 if run >= FORWARD_FILL_MIN_RUN else 0
+    dropped = run - 1 if run >= FORWARD_FILL_MIN_RUN and not flat else 0
     kept = rows[: len(rows) - dropped]
     publication = doc.get("publication_timestamp")
     return ParsedFeed(
@@ -124,10 +127,11 @@ def load_store() -> dict[str, Any]:
         with open(_store_path(), encoding="utf-8") as handle:
             doc = json.load(handle)
     except FileNotFoundError:
-        return {"slots": {}, "pairs": {}}
+        return {"slots": {}, "flat_slots": {}, "pairs": {}}
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Externe Preise: {STORE_FILENAME} nicht lesbar ({exc}).") from exc
     doc.setdefault("slots", {})
+    doc.setdefault("flat_slots", {})
     doc.setdefault("pairs", {})
     return doc
 
@@ -152,9 +156,12 @@ def ingest_ekz_payload(payload: bytes | str, *, now: datetime | None = None) -> 
     stamp = now or datetime.now(UTC)
     with _lock:
         doc = load_store()
-        slots = dict(doc["slots"])
-        slots.update({slot.isoformat(): value for slot, value in feed.slots.items()})
-        doc["slots"] = _prune(slots, stamp)
+        incoming = {slot.isoformat(): value for slot, value in feed.slots.items()}
+        target, other = ("flat_slots", "slots") if feed.flat else ("slots", "flat_slots")
+        updated = {**doc[target], **incoming}
+        remaining = {key: v for key, v in doc[other].items() if key not in incoming}
+        doc[target] = _prune(updated, stamp)
+        doc[other] = _prune(remaining, stamp)
         doc["pairs"] = _prune(dict(doc["pairs"]), stamp)
         doc["received_at"] = stamp.isoformat()
         if feed.publication is not None:
@@ -162,10 +169,10 @@ def ingest_ekz_payload(payload: bytes | str, *, now: datetime | None = None) -> 
         _save_store(doc)
     if feed.flat:
         logger.warning(
-            "External prices: EKZ sent %d slots all at %.2f Rp/kWh — no dynamic prices, "
-            "nothing stored (heat pumps follow 'Ohne dynamische Preise')",
-            feed.dropped_forward_fill,
-            parse_values(payload)[0],
+            "External prices: EKZ sent %d slots all at %.2f Rp/kWh — no dynamic prices; "
+            "stored as flat tariff (heat pumps follow 'Ohne dynamische Preise')",
+            len(feed.slots),
+            next(iter(feed.slots.values())),
         )
         return feed
     last = max(feed.slots) if feed.slots else None
@@ -178,14 +185,8 @@ def ingest_ekz_payload(payload: bytes | str, *, now: datetime | None = None) -> 
     return feed
 
 
-def parse_values(payload: bytes | str) -> list[float]:
-    """``chf_per_kwh_sum`` of every interval in Rp/kWh, in message order (for logging)."""
-    text = payload.decode("utf-8") if isinstance(payload, bytes) else str(payload)
-    return [float(item["chf_per_kwh_sum"]) * 100.0 for item in json.loads(text)["intervals"]]
-
-
 def published_price_flags(slot_starts: Sequence[datetime], timezone_name: str) -> list[bool] | None:
-    """Per slot: True when the feed published a dynamic price for it.
+    """Per slot: True when the feed published a dynamic price for it (flat slots: False).
 
     ``None`` without a configured price feed (``ehal.mqtt.price_tariff_id``): every price is
     then a real tariff price. Naive slot starts are local time in ``timezone_name``.
@@ -204,11 +205,15 @@ def published_price_flags(slot_starts: Sequence[datetime], timezone_name: str) -
 
 
 def store_summary() -> dict[str, Any]:
-    """For the UI: number of slots, last published slot end, last receive time."""
+    """For the UI: number of slots, last published slot end, last receive time.
+
+    ``slots`` / ``until`` count dynamic and flat slots; ``flat`` the flat ones alone.
+    """
     doc = load_store()
-    slots = sorted(datetime.fromisoformat(key) for key in doc["slots"])
+    slots = sorted(datetime.fromisoformat(key) for key in {**doc["slots"], **doc["flat_slots"]})
     return {
         "slots": len(slots),
+        "flat": len(doc["flat_slots"]),
         "until": (slots[-1] + _SLOT).isoformat() if slots else None,
         "received_at": doc.get("received_at"),
         "publication": doc.get("publication"),
@@ -252,6 +257,7 @@ def external_market(
     with _lock:
         doc = load_store()
         published = {datetime.fromisoformat(key): float(v) for key, v in doc["slots"].items()}
+        flat = {datetime.fromisoformat(key): float(v) for key, v in doc["flat_slots"].items()}
         pairs = {datetime.fromisoformat(key): tuple(v) for key, v in doc["pairs"].items()}
         new_pairs = {
             slot: (float(epex[slot]), published[slot])
@@ -265,8 +271,9 @@ def external_market(
                 now or datetime.now(UTC),
             )
             _save_store(doc)
-    market = {slot: published[slot] for slot in utc_slots if slot in published}
-    missing = [slot for slot in utc_slots if slot not in published]
+    known = {**flat, **published}
+    market = {slot: known[slot] for slot in utc_slots if slot in known}
+    missing = [slot for slot in utc_slots if slot not in known]
     if not missing:
         return ExternalMarket(market=market, estimated=0, fit=None)
     a, b = fit_epex(list(pairs.values()))

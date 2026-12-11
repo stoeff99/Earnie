@@ -239,9 +239,14 @@ def _render_price_feed_caption() -> None:
     if not summary["slots"]:
         st.caption("Noch keine externen Preise empfangen.")
         return
+    flat = (
+        f", davon {summary['flat']} mit Einheitspreis (kein dynamischer Preis)"
+        if summary["flat"]
+        else ""
+    )
     st.caption(
-        f"Externe Preise: {summary['slots']} Viertelstunden gespeichert, veröffentlicht bis "
-        f"{summary['until']} (zuletzt empfangen {summary['received_at']}); "
+        f"Externe Preise: {summary['slots']} Viertelstunden gespeichert{flat}, veröffentlicht "
+        f"bis {summary['until']} (zuletzt empfangen {summary['received_at']}); "
         f"{summary['pairs']} Viertelstunden mit EPEX zum Vergleich."
     )
 
