@@ -172,6 +172,42 @@ Die Konfiguration schreiben die Seiten **Hauskonfigurator**, **Szenarienkonfigur
 
 Countdown und letzter Lauf erscheinen unten in der App (siehe [Charts & Panels](../ui/charts.md)).
 
+## App-Schnittstelle (nur lesen)
+
+Der Optimierer-Dienst kann Status, Plan und Verlauf als JSON bereitstellen, zum Beispiel für eine Smartphone-App. Die Schnittstelle liest nur vorhandene Laufzeitdateien. Sie steuert nichts und ändert keine Einstellungen.
+
+**Einschalten:** Ohne Token ist die Schnittstelle aus. Einen zufälligen Token erzeugen:
+
+```bash
+openssl rand -hex 32
+```
+
+Den Wert in `earnie_env/config/.env` eintragen und den Container bzw. `main.py` neu starten:
+
+```text
+EARNIE_API_TOKEN=<token>
+```
+
+**Adressen** auf dem HTTP-Port des Dienstes (Standard **8541**):
+
+| Adresse | Inhalt |
+| ------- | ------ |
+| `/api/v1/summary` | Letzter Lauf mit Ladestand, Batteriemodus, Leistungen und Preisen, dazu Zustand des Dienstes und Ersparnis |
+| `/api/v1/plan` | Letzter Plan in Viertelstunden |
+| `/api/v1/history?date=JJJJ-MM-TT` | Verlauf eines Tages in Viertelstunden |
+
+**Prüfen:**
+
+```bash
+curl -H "Authorization: Bearer <token>" http://<earnie-ip>:8541/api/v1/summary
+```
+
+- **Aktualität:** Die Werte stammen vom letzten Optimierungslauf und sind deshalb normalerweise bis zu 15 Minuten alt.
+- **Zugriff von unterwegs:** Nur über ein VPN. Der Port überträgt unverschlüsselt und darf nicht ins Internet freigegeben werden.
+- **Eigener Token:** `EARNIE_API_TOKEN` ist unabhängig von `EARNIE_PUSH_TOKEN`.
+
+Alle Felder: [App API](../dev/app-api.md) (englisch). Eine iPhone-App dafür liegt als Xcode-Projekt im Repo: [ios/README.md](../../ios/README.md) (englisch).
+
 ## Laufzeitdateien (`runtime/`)
 
 Standardverzeichnis: `earnie_env/runtime/`. Es lässt sich mit `EARNIE_RUNTIME_PATH` überschreiben oder wird aus `EARNIE_ENV_PATH` abgeleitet.

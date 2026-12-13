@@ -8,6 +8,7 @@ Lab- und Simulationsumgebungen (HA Lab Compose, HouseSim-Mock) sind nur hier bes
 
 - [EHAL](../referenz/ehal.md) – Vertrag des Hardware Access Layer.
 - [HA + evcc lab setup](../dev/ha-lab-setup.md) – Compose-Umgebung Earnie ↔ Home Assistant.
+- [App API](../dev/app-api.md) – Nur-Lese-JSON für Apps (`/api/v1`): Felder, Vorzeichen, Fehlercodes.
 - [House simulator](../dev/house-sim.md) – interne Mock- und Dogfood-Umgebung (`house_sim/`).
 - [OpenEMS lab setup](../dev/openems-lab-setup.md) – Compose-Umgebung Earnie ↔ OpenEMS.
 - [Branching & Hotfix Playbook](../workflow/branching-hotfix-playbook.md) – `main`, `release/x.y`, Tags und Hotfixes.

@@ -1,4 +1,7 @@
-"""Minimal hub → Earnie HTTP (Request Optimize, status.json, telemetry push)."""
+"""Minimal hub → Earnie HTTP (Request Optimize, status.json, telemetry push).
+
+Also serves the read-only app API under ``/api/`` (``integrations.app_api``).
+"""
 from __future__ import annotations
 
 import hmac
@@ -9,6 +12,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
+
+from integrations.app_api import API_PREFIX, handle_get, preload
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +116,9 @@ class _LoxoneRequestHandler(BaseHTTPRequestHandler):
                 self.send_error(404)
             return
         path = _normalize_path(self.path)
+        if path.startswith(API_PREFIX):
+            self._send_app_api()
+            return
         if path in _STATUS_PATHS:
             self._send_status_json()
             return
@@ -123,10 +131,19 @@ class _LoxoneRequestHandler(BaseHTTPRequestHandler):
         self._record_peer(status_json=True)
         from integrations.loxone_status_json import build_loxone_status_payload
 
-        body = json.dumps(build_loxone_status_payload()).encode("utf-8")
-        self.send_response(200)
+        self._send_json(200, json.dumps(build_loxone_status_payload()).encode("utf-8"))
+
+    def _send_app_api(self) -> None:
+        # No _record_peer(): an app request is no sign of life from the smarthome hub.
+        status, body = handle_get(self.path, self.headers.get("Authorization"))
+        self._send_json(status, body, no_store=True)
+
+    def _send_json(self, status: int, body: bytes, *, no_store: bool = False) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if no_store:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -215,6 +232,7 @@ def start_ehal_request_http(
     with _lock:
         if _server is not None:
             return _server
+        preload()
         server = ThreadingHTTPServer((host, int(port)), _LoxoneRequestHandler)
         thread = threading.Thread(
             target=server.serve_forever,
