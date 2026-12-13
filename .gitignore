@@ -119,3 +119,6 @@ studies/**/results/
 studies/**/*.log
 studies/**/pack/runtime/usage_ping.json
 studies/**/*.local-backup
+
+# Xcode user state (ios/)
+xcuserdata/
