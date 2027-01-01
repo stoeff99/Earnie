@@ -185,6 +185,7 @@ def test_mqtt_t1_submit_persists_config_and_password(monkeypatch) -> None:
         "topic_prefix": "home/earnie",
         "price_topic": "",
         "price_tariff_id": "",
+        "price_export_tariff_id": "",
         "topic_map": [],
         "pv_solcast": [],
     }
@@ -200,10 +201,12 @@ def test_mqtt_t1_submit_persists_config_and_password(monkeypatch) -> None:
 def test_mqtt_t1_price_feed_is_persisted(monkeypatch) -> None:
     monkeypatch.delenv("EHAL_MQTT_PASSWORD", raising=False)
     monkeypatch.setattr("ui.ehal_mqtt_form.price_tariff_options", lambda: ["user_ekz_dyn"])
+    monkeypatch.setattr("ui.ehal_mqtt_form.price_export_tariff_options", lambda: ["user_ekz_in"])
     at = _run("run_form_mqtt.py")
     _fill_mqtt(at)
     at.text_input(key="t_mqtt_price_topic").set_value("ekz/ems/tariffs/intervals")
     at.selectbox(key="t_mqtt_price_tariff_id").set_value("user_ekz_dyn")
+    at.selectbox(key="t_mqtt_price_export_tariff_id").set_value("user_ekz_in")
     at.button(key="t_mqtt_submit").click().run(timeout=_TIMEOUT_S)
     assert not at.exception
 
@@ -212,8 +215,10 @@ def test_mqtt_t1_price_feed_is_persisted(monkeypatch) -> None:
         "ekz/ems/tariffs/intervals",
         "user_ekz_dyn",
     )
+    assert mqtt["price_export_tariff_id"] == "user_ekz_in"
     fresh = _run("run_form_mqtt.py")
     assert fresh.selectbox(key="t_mqtt_price_tariff_id").value == "user_ekz_dyn"
+    assert fresh.selectbox(key="t_mqtt_price_export_tariff_id").value == "user_ekz_in"
 
 
 def test_mqtt_t1_price_topic_alone_collects_prices(monkeypatch) -> None:

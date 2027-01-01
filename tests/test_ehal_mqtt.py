@@ -383,6 +383,8 @@ def test_price_topic_and_tariff_belong_together():
         {"price_topic": " ekz/ems/tariffs/intervals ", "price_tariff_id": "user_ekz"}, password=""
     )
     assert (parsed.price_topic, parsed.price_tariff_id) == ("ekz/ems/tariffs/intervals", "user_ekz")
+    with pytest.raises(ValueError, match="price_export_tariff_id"):
+        parse_mqtt_block({"price_export_tariff_id": "user_ekz_in"}, password="")
 
 
 def test_price_feed_is_subscribed_and_stored(tmp_path, monkeypatch):

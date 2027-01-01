@@ -42,6 +42,7 @@ def settings_from_form(values: dict[str, Any], *, password: str) -> MqttSettings
             "topic_prefix": str(values["topic_prefix"]).strip(),
             "price_topic": str(values.get("price_topic") or "").strip(),
             "price_tariff_id": str(values.get("price_tariff_id") or "").strip(),
+            "price_export_tariff_id": str(values.get("price_export_tariff_id") or "").strip(),
             "topic_map": topic_map_from_rows(values.get("topic_map") or []),
             "pv_solcast": pv_solcast_from_rows(values.get("pv_solcast") or []),
         },
@@ -217,10 +218,19 @@ _NO_PRICE_TARIFF = ""
 
 def price_tariff_options() -> list[str]:
     """User import tariffs that can take the external series (spot, 15-min settlement)."""
+    return _user_spot_tariffs("import_tariffs")
+
+
+def price_export_tariff_options() -> list[str]:
+    """User export tariffs that can take the external feed-in series."""
+    return _user_spot_tariffs("export_tariffs")
+
+
+def _user_spot_tariffs(section: str) -> list[str]:
     from house_config.tariffs_store import ORIGIN_KEY, ORIGIN_USER
     from ui.house_config_io import load_tariffs
 
-    tariffs = load_tariffs().get("import_tariffs") or {}
+    tariffs = load_tariffs().get(section) or {}
     return sorted(
         tid
         for tid, spec in tariffs.items()
@@ -247,7 +257,8 @@ def _render_price_feed_caption() -> None:
     st.caption(
         f"Externe Preise: {summary['slots']} Viertelstunden gespeichert{flat}, veröffentlicht "
         f"bis {summary['until']} (zuletzt empfangen {summary['received_at']}); "
-        f"{summary['pairs']} Viertelstunden mit EPEX zum Vergleich."
+        f"{summary['pairs']} Viertelstunden mit EPEX zum Vergleich. Einspeisepreise: "
+        f"{summary['export_slots']} Viertelstunden, {summary['export_pairs']} zum Vergleich."
     )
 
 
@@ -306,7 +317,7 @@ def render_mqtt_connection_form(*, form_key: str = "ehal_mqtt_form") -> None:
             key=f"{form_key}_topic_prefix",
             value=str(stored.get("topic_prefix") or DEFAULT_TOPIC_PREFIX),
         )
-        st.markdown("**Externe Bezugspreise (optional)**")
+        st.markdown("**Externe Preise (optional)**")
         price_topic = st.text_input(
             "Topic der Preise (EKZ-Format)",
             key=f"{form_key}_price_topic",
@@ -335,6 +346,27 @@ def render_mqtt_connection_form(*, form_key: str = "ehal_mqtt_form") -> None:
                 "Noch kein passender Benutzertarif. Unter **Konfiguration → Tarife** einen "
                 "Bezugstarif anlegen: Typ Spot, Land CH, Aufschlag und Abwicklungsgebühr 0, "
                 "Preise ohne USt, USt 8,1 %. Bis dahin sammelt Earnie mit dem Topic nur die Preise."
+            )
+        export_matching = price_export_tariff_options()
+        export_options = [_NO_PRICE_TARIFF, *export_matching]
+        export_current = str(stored.get("price_export_tariff_id") or "")
+        if export_current and export_current not in export_options:
+            export_options.append(export_current)
+        price_export_tariff_id = st.selectbox(
+            "Benutzertarif für die Einspeisepreise",
+            options=export_options,
+            index=export_options.index(export_current),
+            format_func=lambda tid: tid or "—",
+            key=f"{form_key}_price_export_tariff_id",
+            help=(
+                "Spot-Einspeisetarif (Konfiguration → Tarife) mit Abrechnung je Viertelstunde, "
+                "ohne Abschlag. Statt EPEX rechnet er mit feed_in_chf_per_kwh aus demselben Topic."
+            ),
+        )
+        if not export_matching:
+            st.caption(
+                "Noch kein passender Einspeisetarif. Unter **Konfiguration → Tarife** einen "
+                "anlegen: Typ Spot, Land CH, Abschlag, Abwicklungsgebühr und Fixbetrag 0."
             )
         st.markdown("**Fremde Topics zuordnen (optional)**")
         st.caption(
@@ -427,6 +459,7 @@ def render_mqtt_connection_form(*, form_key: str = "ehal_mqtt_form") -> None:
         "topic_prefix": topic_prefix,
         "price_topic": price_topic,
         "price_tariff_id": price_tariff_id,
+        "price_export_tariff_id": price_export_tariff_id,
         "topic_map": map_rows.to_dict("records"),
         "pv_solcast": solcast_rows.to_dict("records"),
     }

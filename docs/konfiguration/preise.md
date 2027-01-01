@@ -201,7 +201,7 @@ Die Live-Optimierung löst die `export_tariff_id` des Live-Szenarios auf. Bei Ty
 
 ### Externe Preisreihe über MQTT
 
-Ein Spot-Benutzertarif kann seine Preise statt aus EPEX aus einer externen Reihe beziehen, z. B. den dynamischen EKZ-Tarif vom LoxBerry. Für diesen Tarif kommt keine Netznutzung aus dem Hausprofil dazu; fehlende Viertelstunden schätzt Earnie aus EPEX. Einrichtung und Rechenweg: [MQTT-Anbindung → Externe Bezugspreise](../einrichtung/mqtt.md#externe-bezugspreise-ekz).
+Ein Spot-Benutzertarif kann seine Preise statt aus EPEX aus einer externen Reihe beziehen, z. B. den dynamischen EKZ-Tarif vom LoxBerry. Für diesen Tarif kommt keine Netznutzung aus dem Hausprofil dazu; fehlende Viertelstunden schätzt Earnie aus EPEX. Auch ein Spot-Einspeisetarif kann so rechnen (Wert `feed_in_chf_per_kwh` aus demselben Topic, siehe [Dynamische Einspeisevergütung](../einrichtung/mqtt.md#externe-einspeisepreise-ekz)). Einrichtung und Rechenweg: [MQTT-Anbindung → Externe Bezugspreise](../einrichtung/mqtt.md#externe-bezugspreise-ekz).
 <a id="benutzertarife-usertariffsjson"></a>
 
 ### Benutzertarife (`user_tariffs.json`)

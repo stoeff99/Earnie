@@ -494,6 +494,7 @@ def settings_from_config() -> MqttSettings:
         topic_prefix=str(config.get("EHAL_MQTT_TOPIC_PREFIX")),
         price_topic=str(config.get("EHAL_MQTT_PRICE_TOPIC") or ""),
         price_tariff_id=str(config.get("EHAL_MQTT_PRICE_TARIFF_ID") or ""),
+        price_export_tariff_id=str(config.get("EHAL_MQTT_PRICE_EXPORT_TARIFF_ID") or ""),
         topic_map=dict(config.get("EHAL_MQTT_TOPIC_MAP") or {}),
         pv_solcast=dict(config.get("EHAL_MQTT_PV_SOLCAST") or {}),
     )
