@@ -224,9 +224,9 @@ def price_points(
         for slot, value in zip(utc_slots, epex_values)
         if value is not None
     }
-    if is_external_import(ref, direction):
-        market = _external_market(tariff_obj, utc_slots, market, warnings_out)
-        fee = None  # the external series already contains grid use and levies
+    if is_external(ref, direction):
+        market = _external_market(tariff_obj, direction, utc_slots, market, warnings_out)
+        fee = None  # the external import series already contains grid use and levies
     else:
         _fill_partial_hours(tariff_obj, ctx, utc_slots, market, market_for)
         market = market_in_tariff_currency(tariff_obj, ref, market)
@@ -247,32 +247,36 @@ def price_points(
     return points
 
 
-def is_external_import(ref: dict[str, Any], direction: str) -> bool:
-    """True when this import tariff is priced from the external feed instead of EPEX."""
-    from data.external_prices import external_tariff_id
+def is_external(ref: dict[str, Any], direction: str) -> bool:
+    """True when this tariff is priced from the external feed instead of EPEX."""
+    from data import external_prices as ext
 
-    tariff_id = external_tariff_id()
-    return direction == eb.IMPORT and bool(tariff_id) and ref.get("import_tariff_id") == tariff_id
+    key = ext.IMPORT if direction == eb.IMPORT else ext.EXPORT
+    tariff_id = ext.external_tariff_id(key)
+    return bool(tariff_id) and ref.get(f"{key}_tariff_id") == tariff_id
 
 
 def _external_market(
     tariff_obj: Any,
+    direction: str,
     utc_slots: Sequence[datetime],
     epex: dict[datetime, float],
     warnings_out: list[str] | None,
 ) -> dict[datetime, float]:
-    from data.external_prices import external_market
+    from data import external_prices as ext
 
     if tariff_obj.type != "spot_hourly" or tariff_obj.settlement_mtu != "15min":
         raise ValueError(
             f"Tarif '{tariff_obj.id}' bekommt externe Preise und muss deshalb ein Spot-Tarif "
             "(spot_hourly) mit Abrechnung je Viertelstunde (settlement_mtu 15min) sein."
         )
-    result = external_market(utc_slots, epex)
+    key = ext.IMPORT if direction == eb.IMPORT else ext.EXPORT
+    label = "externen Preis" if key == ext.IMPORT else "externen Einspeisepreis"
+    result = ext.external_market(utc_slots, epex, direction=key)
     if result.estimated and result.fit is not None:
         a, b = result.fit
         text = (
-            f"{result.estimated} Viertelstunden ohne externen Preis aus EPEX geschätzt "
+            f"{result.estimated} Viertelstunden ohne {label} aus EPEX geschätzt "
             f"({a:.2f} + {b:.3f} × EPEX)"
         )
         logger.info("Tariff '%s': %s", tariff_obj.id, text)
@@ -322,9 +326,9 @@ def single_slot_cent(
     fee = grid_fee(ref) if direction == eb.IMPORT else None
     slot_utc = ctx.to_local(slot).astimezone(UTC)
     market_cent = None if epex_cent is None else float(epex_cent)
-    if is_external_import(ref, direction):
+    if is_external(ref, direction):
         epex = {} if market_cent is None else {slot_utc: market_cent}
-        market_cent = _external_market(tariff_obj, [slot_utc], epex, None)[slot_utc]
+        market_cent = _external_market(tariff_obj, direction, [slot_utc], epex, None)[slot_utc]
         fee = None
     elif market_cent is not None:
         market_cent = market_in_tariff_currency(tariff_obj, ref, {slot_utc: market_cent})[slot_utc]
@@ -380,7 +384,7 @@ def pricing_digest(ref: dict[str, Any]) -> str:
         tariff_id = ref.get(key)
         if tariff_id and tariff_id != eb.USER_FIXED_ID:
             payload[key] = [_entry_by_id(doc.get(section), tariff_id) for doc in tariff_docs]
-    if is_external_import(ref, eb.IMPORT):
+    if is_external(ref, eb.IMPORT) or is_external(ref, eb.EXPORT):
         from data.external_prices import load_store
 
         # New feed data changes the prices of this tariff without touching any file above.

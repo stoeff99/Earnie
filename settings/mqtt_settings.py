@@ -27,6 +27,8 @@ class MqttSettings:
     # Optional external import prices (EKZ interval JSON) and the user tariff priced from them.
     price_topic: str = ""
     price_tariff_id: str = ""
+    # User export tariff priced from the feed-in values of the same price topic.
+    price_export_tariff_id: str = ""
     # Foreign topic → EHAL read ID (e.g. ioBroker states); values go to the push inbox as-is.
     topic_map: Mapping[str, str] = field(default_factory=dict)
     # Earnie PV system id → Solcast branch of the LoxBerry plugin "PV Solcast NG"
@@ -203,6 +205,12 @@ def parse_mqtt_block(raw: object, *, password: str) -> MqttSettings:
             "ehal.mqtt.price_tariff_id ist gesetzt, aber ehal.mqtt.price_topic fehlt: "
             "ohne Topic bekommt der Tarif keine Preise."
         )
+    price_export_tariff_id = str(raw.get("price_export_tariff_id") or "").strip()
+    if price_export_tariff_id and not price_topic:
+        raise ValueError(
+            "ehal.mqtt.price_export_tariff_id ist gesetzt, aber ehal.mqtt.price_topic fehlt: "
+            "ohne Topic bekommt der Tarif keine Preise."
+        )
     topic_map = parse_topic_map(
         raw.get("topic_map"), topic_prefix=prefix, price_topic=price_topic
     )
@@ -221,6 +229,7 @@ def parse_mqtt_block(raw: object, *, password: str) -> MqttSettings:
         topic_prefix=prefix,
         price_topic=price_topic,
         price_tariff_id=price_tariff_id,
+        price_export_tariff_id=price_export_tariff_id,
         topic_map=topic_map,
         pv_solcast=pv_solcast,
     )
@@ -236,6 +245,7 @@ def mqtt_block_from_settings(settings: MqttSettings) -> dict[str, object]:
         "topic_prefix": settings.topic_prefix,
         "price_topic": settings.price_topic,
         "price_tariff_id": settings.price_tariff_id,
+        "price_export_tariff_id": settings.price_export_tariff_id,
         "topic_map": [
             {"topic": topic, "ehal_id": ehal_id} for topic, ehal_id in settings.topic_map.items()
         ],

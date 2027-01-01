@@ -132,6 +132,22 @@ Earnie kann den Bezugspreis statt aus EPEX aus einer externen Preisreihe über M
 
 Unter **MQTT-Broker (optional)** zeigt Earnie, wie viele Viertelstunden gespeichert sind und bis wann die Preise veröffentlicht sind. Die Werte liegen in `runtime/external_import_prices.json`; der Szenario-Explorer nutzt dieselben gespeicherten Preise.
 
+<a id="externe-einspeisepreise-ekz"></a>
+### Dynamische Einspeisevergütung
+
+Dieselbe Meldung enthält je Viertelstunde die Vergütung `feed_in_chf_per_kwh`. Earnie liest sie aus demselben Topic; ein zweites Topic ist nicht nötig.
+
+**Einrichten:**
+
+1. Unter **Konfiguration → Tarife** einen Benutzertarif für die Einspeisung anlegen:
+   - Typ **Spot** (`spot_hourly`), Land **CH**, Abrechnung je Viertelstunde,
+   - Abschlag (`feed_in_fee_factor`), Abwicklungsgebühr und Fixbetrag **0**,
+   - USt **0 %**, außer deine Vergütung wird mit USt ausbezahlt.
+2. Unter **Smarthome-Backend → MQTT-Broker (optional)** diesen Tarif bei **Benutzertarif für die Einspeisepreise** wählen und speichern.
+3. Im **Szenarienkonfigurator** diesen Tarif als Einspeisetarif des Live-Szenarios wählen.
+
+Es gelten die gleichen Regeln wie beim Bezug: Die aufgefüllten Viertelstunden am Ende der Reihe werden verworfen, ein Einheitspreis beim Bezug gilt auch für die Einspeisung derselben Meldung, und fehlende Viertelstunden schätzt Earnie mit einer eigenen Regression aus EPEX (mindestens 24 Viertelstunden mit Einspeisepreis).
+
 ## PV-Prognose von Solcast (LoxBerry-Plugin PV Solcast NG)
 
 Earnie rechnet die PV-Prognose standardmäßig mit Forecast.Solar. Forecast.Solar kennt keinen Hochnebel und liegt im Winter in Nebellagen oft weit zu hoch. Das LoxBerry-Plugin [PV Solcast NG](https://wiki.loxberry.de/plugins/pv_solcast_ng/start) holt die Prognose von Solcast und schreibt sie auf den Broker. Earnie kann sie je PV-Anlage statt Forecast.Solar verwenden.

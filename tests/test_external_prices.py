@@ -260,7 +260,7 @@ def _ref(tariffs_path: str) -> dict:
 
 
 def test_import_seam_prices_the_external_tariff_from_the_feed(store, tmp_path, monkeypatch):
-    monkeypatch.setattr(ext, "external_tariff_id", lambda: "ekz_dyn")
+    monkeypatch.setattr(ext, "external_tariff_id", lambda direction="import": "ekz_dyn" if direction == "import" else "")
     ext.ingest_ekz_payload(_payload([0.22364, 0.21731]), now=_DAY)
     slots = [datetime(2026, 11, 1, 0, 0), datetime(2026, 11, 1, 0, 15)]  # naive = house time
 
@@ -271,7 +271,7 @@ def test_import_seam_prices_the_external_tariff_from_the_feed(store, tmp_path, m
 
 
 def test_other_tariffs_keep_pricing_from_epex(store, tmp_path, monkeypatch):
-    monkeypatch.setattr(ext, "external_tariff_id", lambda: "some_other_tariff")
+    monkeypatch.setattr(ext, "external_tariff_id", lambda direction="import": "some_other_tariff")
     ext.ingest_ekz_payload(_payload([0.22364]), now=_DAY)
     points = price_points(
         "import", [datetime(2026, 11, 1, 0, 0)], [30.0], _ref(_tariffs(tmp_path))
@@ -280,7 +280,7 @@ def test_other_tariffs_keep_pricing_from_epex(store, tmp_path, monkeypatch):
 
 
 def test_external_tariff_must_settle_per_quarter_hour(store, tmp_path, monkeypatch):
-    monkeypatch.setattr(ext, "external_tariff_id", lambda: "ekz_dyn")
+    monkeypatch.setattr(ext, "external_tariff_id", lambda direction="import": "ekz_dyn" if direction == "import" else "")
     ext.ingest_ekz_payload(_payload([0.22364]), now=_DAY)
     ref = _ref(_tariffs(tmp_path, settlement_mtu="60min"))
     with pytest.raises(ValueError, match="settlement_mtu 15min"):
@@ -288,7 +288,7 @@ def test_external_tariff_must_settle_per_quarter_hour(store, tmp_path, monkeypat
 
 
 def test_estimated_slots_are_reported(store, tmp_path, monkeypatch):
-    monkeypatch.setattr(ext, "external_tariff_id", lambda: "ekz_dyn")
+    monkeypatch.setattr(ext, "external_tariff_id", lambda direction="import": "ekz_dyn" if direction == "import" else "")
     slots_utc = [_DAY + _SLOT * i for i in range(28)]
     epex = [10.0 + i for i in range(28)]
     ext.ingest_ekz_payload(_payload([(1.0 + e) / 100 for e in epex[:26]]), now=_DAY)
@@ -300,3 +300,89 @@ def test_estimated_slots_are_reported(store, tmp_path, monkeypatch):
     assert len(points) == 28
     assert points[-1].cent == pytest.approx((1.0 + epex[-1]) * 1.081)
     assert any("2 Viertelstunden ohne externen Preis aus EPEX geschätzt" in w for w in warnings)
+
+
+# --- feed-in -------------------------------------------------------------------------------
+
+
+def _feed_in_payload(
+    pairs: list[tuple[float, float | None]], *, start: datetime = _DAY
+) -> str:
+    doc = json.loads(_payload([imp for imp, _ in pairs], start=start))
+    for item, (_, feed_in) in zip(doc["intervals"], pairs):
+        if feed_in is not None:
+            item["feed_in_chf_per_kwh"] = feed_in
+    return json.dumps(doc)
+
+
+def test_parser_reads_feed_in_and_cuts_the_copied_tail_with_the_import_price():
+    published = [(0.21, 0.08), (0.22, 0.09), (0.23, 0.10)]
+    feed = ext.parse_ekz_intervals(_feed_in_payload(published + [(0.24, 0.11)] * 8))
+    assert list(feed.export_slots.values()) == pytest.approx([8.0, 9.0, 10.0, 11.0])
+    assert set(feed.export_slots) == set(feed.slots)
+
+
+def test_parser_rejects_an_invalid_feed_in_value():
+    with pytest.raises(ValueError, match="ungültigem feed_in_chf_per_kwh"):
+        ext.parse_ekz_intervals(_feed_in_payload([(0.2, "x")]))
+
+
+def test_export_market_has_its_own_values_and_fit(store):
+    slots = [_DAY + _SLOT * i for i in range(30)]
+    epex = {slot: 10.0 + i for i, slot in enumerate(slots)}
+    rows = [((2.0 + e) / 100, (1.0 + 0.5 * e) / 100) for e in list(epex.values())[:26]]
+    ext.ingest_ekz_payload(_feed_in_payload(rows), now=_DAY)
+
+    result = ext.external_market(slots, epex, now=_DAY, direction=ext.EXPORT)
+
+    assert result.estimated == 4
+    assert result.market[slots[0]] == pytest.approx(1.0 + 0.5 * 10.0)
+    assert result.market[slots[-1]] == pytest.approx(1.0 + 0.5 * epex[slots[-1]])
+    summary = ext.store_summary()
+    assert (summary["export_slots"], summary["export_pairs"], summary["pairs"]) == (26, 26, 0)
+
+
+def test_export_seam_prices_the_external_tariff_from_the_feed(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ext, "external_tariff_id", lambda direction="import": "ekz_in" if direction == "export" else ""
+    )
+    ext.ingest_ekz_payload(_feed_in_payload([(0.22, 0.08313), (0.23, 0.05)]), now=_DAY)
+    tariff = {
+        "id": "ekz_in", "label": "EKZ Einspeisung", "type": "spot_hourly", "land": "CH",
+        "supplier_id": "ekz", "prices_include_vat": False, "vat_percent": 0.0,
+        "settlement_fee_cent_kwh": 0.0, "settlement_mtu": "15min",
+    }
+    path = tmp_path / "tariffs.json"
+    path.write_text(
+        json.dumps({"tariff_format": 1, "import_tariffs": [], "export_tariffs": [tariff]}),
+        encoding="utf-8",
+    )
+    ref = pricing_reference(
+        tariffs_path=str(path), grid_fees_path=None, import_tariff_id=None,
+        export_tariff_id="ekz_in", timezone_name="Europe/Zurich", profile={"land": "CH"},
+    )
+    slots = [datetime(2026, 11, 1, 0, 0), datetime(2026, 11, 1, 0, 15)]
+
+    points = price_points("export", slots, [30.0, 30.0], ref)
+
+    assert [p.cent for p in points] == pytest.approx([8.313, 5.0])
+
+
+@pytest.mark.parametrize("section", ["import_tariffs", "export_tariffs"])
+def test_tariff_pickers_offer_only_quarter_hour_spot_tariffs(monkeypatch, section):
+    from house_config.tariffs_store import ORIGIN_KEY, ORIGIN_USER
+    from ui import ehal_mqtt_form
+
+    spot = {ORIGIN_KEY: ORIGIN_USER, "type": "spot_hourly"}
+    tariffs = {
+        "default": dict(spot),
+        "quarter": {**spot, "settlement_mtu": "15min"},
+        "hourly": {**spot, "settlement_mtu": "60min"},
+    }
+    monkeypatch.setattr("ui.house_config_io.load_tariffs", lambda: {section: tariffs})
+    options = (
+        ehal_mqtt_form.price_tariff_options
+        if section == "import_tariffs"
+        else ehal_mqtt_form.price_export_tariff_options
+    )
+    assert options() == ["default", "quarter"]
