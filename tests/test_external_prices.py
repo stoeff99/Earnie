@@ -366,3 +366,23 @@ def test_export_seam_prices_the_external_tariff_from_the_feed(store, tmp_path, m
     points = price_points("export", slots, [30.0, 30.0], ref)
 
     assert [p.cent for p in points] == pytest.approx([8.313, 5.0])
+
+
+@pytest.mark.parametrize("section", ["import_tariffs", "export_tariffs"])
+def test_tariff_pickers_offer_only_quarter_hour_spot_tariffs(monkeypatch, section):
+    from house_config.tariffs_store import ORIGIN_KEY, ORIGIN_USER
+    from ui import ehal_mqtt_form
+
+    spot = {ORIGIN_KEY: ORIGIN_USER, "type": "spot_hourly"}
+    tariffs = {
+        "default": dict(spot),
+        "quarter": {**spot, "settlement_mtu": "15min"},
+        "hourly": {**spot, "settlement_mtu": "60min"},
+    }
+    monkeypatch.setattr("ui.house_config_io.load_tariffs", lambda: {section: tariffs})
+    options = (
+        ehal_mqtt_form.price_tariff_options
+        if section == "import_tariffs"
+        else ehal_mqtt_form.price_export_tariff_options
+    )
+    assert options() == ["default", "quarter"]

@@ -234,7 +234,10 @@ def _user_spot_tariffs(section: str) -> list[str]:
     return sorted(
         tid
         for tid, spec in tariffs.items()
-        if spec.get(ORIGIN_KEY) == ORIGIN_USER and spec.get("type") == "spot_hourly"
+        if spec.get(ORIGIN_KEY) == ORIGIN_USER
+        and spec.get("type") == "spot_hourly"
+        # The key is absent when unset, which means 15-minute settlement.
+        and spec.get("settlement_mtu", "15min") == "15min"
     )
 
 
