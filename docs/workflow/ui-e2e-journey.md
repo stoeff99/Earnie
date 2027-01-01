@@ -12,7 +12,7 @@ release candidate on the Streamlit Community Cloud demo (`https://earnie.streaml
    profile is saved once the grid area is set.
 3. **Heizung:** heating on, living area, then „Haus Wärme“ via the button in the heating group.
    The consumer must show its climate basis (`Basis: Open-Meteo-Archiv …`), i.e. the Open-Meteo
-   archive was loaded for the location, and no "unreachable" error.
+   archive was loaded for the location (mocked locally), and no "unreachable" error.
 4. **Wechselrichter** and **PV-Felder:** one hybrid inverter, one PV field (8 kWp) on it.
 5. **Szenarienkonfigurator:** the live scenario shows the new house profile and PV field and is
    saved. The consumption data is built from the live scenario's house profile.
@@ -35,7 +35,7 @@ page while it is registered (`keep_session_default` in `ui/navigation.py`); the 
 
 | Target | How | Used by |
 |---|---|---|
-| Local (default) | The test starts `streamlit run app.py` with `EARNIE_CLOUD_DEMO=1`, `EARNIE_UI_MODES=scenario_explorer`, `EARNIE_USAGE_PING=off`; session folders go to `tmp_path` | CI job `ui-e2e` in `.github/workflows/ui-tests.yml` (whole `tests/apptest/e2e`) |
+| Local (default) | The test starts `streamlit run app.py` (Open-Meteo archive mocked) with `EARNIE_CLOUD_DEMO=1`, `EARNIE_UI_MODES=scenario_explorer`, `EARNIE_USAGE_PING=off`; session folders go to `tmp_path` | CI job `ui-e2e` in `.github/workflows/ui-tests.yml` (whole `tests/apptest/e2e`) |
 | Remote | `EARNIE_E2E_BASE_URL=<url>` | Workflow `.github/workflows/ui-e2e-demo.yml` |
 
 Remote specifics:
@@ -54,8 +54,9 @@ Remote specifics:
   earnie-server (`docs/workflow/usage-ping.md`); there is no client-side way to exclude it.
 
 Location: the journey uses the fixture profile's location (47.4 / 9.7, grid area Vorarlberg).
-Locally its Open-Meteo bundles come from the seeded climate cache of `tests/apptest/e2e/conftest.py`;
-whatever is not cached, and everything on the remote target, is fetched live from Open-Meteo.
+Locally the server runs with the Open-Meteo archive mocked (`tests/apptest/e2e/offline_streamlit.py`,
+the same mock as the AppTests), so CI does not depend on the service; only the remote target fetches
+live data.
 
 ## Run it
 
