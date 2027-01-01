@@ -48,8 +48,8 @@ Ui = Page | Frame
 
 _PROFILE_LABEL = "E2E Haus"
 _PROFILE_ID = "e2e_haus"
-# Location of the fixture profile ``test_home``: locally its Open-Meteo bundles are already
-# in the seeded climate cache (``_seeded_climate_cache``); remote they are fetched live.
+# Location of the fixture profile ``test_home``. Locally the server's Open-Meteo archive is
+# mocked (``offline_streamlit``); remote the climate data is fetched live.
 _LATITUDE, _LONGITUDE = "47.4", "9.7"
 _GRID_AREA = "Vorarlberg"
 _ANNUAL_KWH = "8000"  # above the default heat pump's demand, so a base load remains
@@ -148,7 +148,7 @@ def _type(page: Ui, key: str, text: str) -> None:
     expect(field).to_be_visible(timeout=_STEP_TIMEOUT_MS)
     field.evaluate("e => e.scrollIntoView({block: 'center'})")
     field.click()
-    field.press("Control+a")
+    field.press("ControlOrMeta+a")
     field.type(text)
     field.press("Enter")  # Streamlit takes the value on Enter/blur
     _wait_until_idle(page)
